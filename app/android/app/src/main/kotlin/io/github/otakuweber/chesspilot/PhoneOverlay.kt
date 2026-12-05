@@ -1,6 +1,8 @@
 package io.github.otakuweber.chesspilot
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
@@ -17,6 +19,7 @@ import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
+import android.graphics.drawable.TransitionDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -57,6 +60,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private var commandError: String? = null
     private var lastControls: Controls? = null
     private var side: Button? = null
+    private var sideFlip: ValueAnimator? = null
     private var reset: ImageButton? = null
     private var play: ImageButton? = null
     private var auto: ImageButton? = null
@@ -433,6 +437,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     }
 
     private fun render() {
+        sideFlip?.cancel()
         root.removeAllViews()
         bubble = null
         side = null
@@ -495,10 +500,20 @@ class PhoneOverlay(private val service: AccessibilityService) {
             if (state.optBoolean("busy") || state.optBoolean("auto_mode")) command("stop")
             else if (inputReady() && command("set_auto", JSONObject().put("enabled", true))) {
                 auto?.let { view ->
-                    if (animated()) ObjectAnimator.ofPropertyValuesHolder(view,
-                        PropertyValuesHolder.ofFloat(View.ROTATION, 0f, 34f, 0f),
-                        PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.25f, 1f),
-                        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.25f, 1f)).apply { duration = 255 }.start()
+                    if (animated()) {
+                        view.setImageResource(R.drawable.ic_overlay_auto_sparkle)
+                        ObjectAnimator.ofPropertyValuesHolder(view,
+                            PropertyValuesHolder.ofFloat(View.ROTATION, 0f, 22f, 0f),
+                            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.2f, 1f),
+                            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.2f, 1f)).apply {
+                            duration = 240
+                            addListener(object : AnimatorListenerAdapter() {
+                                override fun onAnimationEnd(animation: Animator) {
+                                    view.setImageResource(R.drawable.ic_overlay_auto)
+                                }
+                            })
+                        }.start()
+                    }
                 }
             }
         }.apply { background = ripple(TILE, ACTIVE) }
@@ -565,13 +580,8 @@ class PhoneOverlay(private val service: AccessibilityService) {
         updateStats()
         if (current == previous) return
         if (current.color != previous?.color) {
-            updateSide(current.color)
-            if (previous != null && animated()) side?.let { view ->
-                ObjectAnimator.ofFloat(view, View.ROTATION_Y, -82f, 0f).apply {
-                    duration = 235
-                    interpolator = DecelerateInterpolator()
-                }.start()
-            }
+            if (previous == null || !animated()) updateSide(current.color)
+            else flipSide(current.color)
         }
         lastControls = current
 
@@ -599,10 +609,19 @@ class PhoneOverlay(private val service: AccessibilityService) {
             val stopping = busy || automatic
             isEnabled = stopping || current.canPlay
             if (previous == null || stopping != (previous.busy || previous.automatic)) {
-                setImageResource(if (stopping) R.drawable.ic_overlay_stop else R.drawable.ic_overlay_play)
+                val nextIcon = if (stopping) R.drawable.ic_overlay_stop else R.drawable.ic_overlay_play
+                val oldIcon = if (stopping) R.drawable.ic_overlay_play else R.drawable.ic_overlay_stop
+                if (previous == null || !animated()) setImageResource(nextIcon)
+                else {
+                    val transition = TransitionDrawable(arrayOf(
+                        checkNotNull(service.getDrawable(oldIcon)),
+                        checkNotNull(service.getDrawable(nextIcon))
+                    )).apply { isCrossFadeEnabled = true }
+                    setImageDrawable(transition)
+                    transition.startTransition(150)
+                }
                 contentDescription = if (stopping) "Stop operation" else "Play next move"
                 tooltipTextCompat(contentDescription.toString())
-                if (previous != null) feedback(this)
             }
         }
         auto?.apply {
@@ -611,6 +630,32 @@ class PhoneOverlay(private val service: AccessibilityService) {
             contentDescription = if (busy || automatic) "Stop operation" else "Enable automatic moves"
             tooltipTextCompat(contentDescription.toString())
         }
+    }
+
+    private fun flipSide(color: String) {
+        val view = side ?: return
+        sideFlip?.cancel()
+        view.cameraDistance = dp(1400).toFloat()
+        var swapped = false
+        sideFlip = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 235
+            addUpdateListener {
+                val progress = it.animatedValue as Float
+                if (progress >= .5f && !swapped) {
+                    updateSide(color)
+                    swapped = true
+                }
+                view.rotationY = if (progress < .5f) -180f * progress else 180f * (1f - progress)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (!swapped) updateSide(color)
+                    view.rotationY = 0f
+                    sideFlip = null
+                }
+            })
+        }
+        sideFlip?.start()
     }
 
     private fun updateSide(color: String) {
