@@ -36,9 +36,9 @@ jobs:
       - name: Prepare emulator engine assets
         shell: pwsh
         run: ./tool/prepare_android.ps1 -AndroidSdk $env:ANDROID_HOME -Abis x86_64
-      - name: Prepare Flutter dependencies
+      - name: Build emulator APK and generate the Flutter Gradle wrapper
         working-directory: app
-        run: flutter pub get
+        run: flutter build apk --debug --target-platform android-x64
       - name: Enable KVM for the hosted emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
