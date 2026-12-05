@@ -24,7 +24,7 @@ $signer = if ($env:OS -eq 'Windows_NT') { '.bat' } else { '' }
 $tools = Join-Path $AndroidSdk 'build-tools/36.0.0'
 $certificate = $null
 foreach ($variant in $expected.Keys) {
-    $apk = Join-Path $Directory "ChessPilot-Plus-$version-android-$variant.apk"
+    $apk = Join-Path $Directory "PlyNova-$version-android-$variant.apk"
     & "$tools/apksigner$signer" verify --verbose $apk | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "APK signature validation failed: $variant" }
     $cert = (& "$tools/apksigner$signer" verify --print-certs $apk | Select-String '^Signer #1 certificate SHA-256 digest:').ToString()
@@ -35,7 +35,7 @@ foreach ($variant in $expected.Keys) {
     $badging = (& "$tools/aapt$suffix" dump badging $apk) -join "`n"
     if ($LASTEXITCODE -ne 0 -or
         $badging -notmatch "(?m)^package: name='io\.github\.abdullahn521\.chesspilotplus'.*versionCode='$build'.*versionName='$([regex]::Escape($version))'" -or
-        $badging -notmatch "(?m)^application-label:'ChessPilot\+'") {
+        $badging -notmatch "(?m)^application-label:'PlyNova'") {
         throw "APK identity/version mismatch: $variant"
     }
     $manifest = (& "$tools/aapt$suffix" dump xmltree $apk AndroidManifest.xml) -join "`n"
@@ -47,6 +47,9 @@ foreach ($variant in $expected.Keys) {
         if (!$manifest.Contains('"' + $binding + '"')) { throw "Missing Android declaration: $variant $binding" }
     }
     $permissions = (& "$tools/aapt$suffix" dump permissions $apk) -join "`n"
+    foreach ($needed in @('INTERNET', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PROJECTION')) {
+        if ($permissions -notmatch [regex]::Escape("android.permission.$needed")) { throw "Missing required permission: $needed" }
+    }
     foreach ($permission in @('READ_SMS','RECEIVE_SMS','READ_CONTACTS','READ_CALL_LOG','BIND_NOTIFICATION_LISTENER_SERVICE','QUERY_ALL_PACKAGES','REQUEST_INSTALL_PACKAGES')) {
         if ($permissions.Contains("android.permission.$permission'")) { throw "Unexpected sensitive permission: $permission" }
     }

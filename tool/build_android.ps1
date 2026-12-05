@@ -29,12 +29,12 @@ try {
     foreach ($variant in $targets.Keys) {
         & $Flutter build apk --release --target-platform $targets[$variant]
         if ($LASTEXITCODE -ne 0) { throw "APK build failed: $variant" }
-        Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/ChessPilot-Plus-$version-android-$variant.apk" -Force
+        Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/PlyNova-$version-android-$variant.apk" -Force
     }
     if (-not $Arm64Only) {
         & $Flutter build apk --release --no-pub --target-platform 'android-arm,android-arm64,android-x64'
         if ($LASTEXITCODE -ne 0) { throw 'Universal APK build failed' }
-        Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/ChessPilot-Plus-$version-android-universal.apk" -Force
+        Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/PlyNova-$version-android-universal.apk" -Force
     }
 } finally { Pop-Location }
 & "$PSScriptRoot/test_android_packages.ps1" -Directory $output -AndroidSdk $AndroidSdk -Arm64Only:$Arm64Only

@@ -1,8 +1,8 @@
-name: ChessPilot+ Android ARM64
+name: PlyNova Android ARM64
 
 on:
   push:
-    branches: [chesspilot-plus-v1]
+    branches: [plynova-v2]
     paths: ['app/**', 'native/**', 'tool/**', '.github/workflows/chesspilot-plus-android.yml']
   workflow_dispatch:
 
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event.repository.private
         with:
-          name: ChessPilot-Plus-android-arm64-test-candidate
-          path: dist/*/android/ChessPilot-Plus-*-android-arm64.apk
+          name: PlyNova-android-arm64-test-candidate
+          path: dist/*/android/PlyNova-*-android-arm64.apk
           if-no-files-found: error
           compression-level: 0
