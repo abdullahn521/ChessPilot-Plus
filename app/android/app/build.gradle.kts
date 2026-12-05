@@ -48,6 +48,7 @@ android {
     defaultConfig {
         applicationId = "io.github.abdullahn521.chesspilotplus"
         minSdk = flutter.minSdkVersion
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -155,6 +156,9 @@ dependencies {
     // Android runtime exposes the C API used by the pinned ort binding; native device tests remain required.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
 
 flutter {

@@ -1,6 +1,7 @@
 package io.github.otakuweber.chesspilot
 
-import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.os.IBinder
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -33,8 +34,12 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** A small native window; the full Flutter dashboard remains the settings surface. */
-class PhoneOverlay(private val service: AccessibilityService) {
-    private val windows = service.getSystemService(WindowManager::class.java)
+internal class PhoneOverlay(
+    private val service: Context,
+    private val windows: WindowManager = service.getSystemService(WindowManager::class.java),
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+    private val windowToken: IBinder? = null,
+) {
     private val preferences = service.getSharedPreferences("phone_controls", 0)
     private var expanded = preferences.getBoolean("expanded", true)
     private var right = preferences.getBoolean("right", true)
@@ -77,11 +82,11 @@ class PhoneOverlay(private val service: AccessibilityService) {
     // Secure overlays block the whole capture on some devices; the bridge masks our measured bounds.
     private val params = WindowManager.LayoutParams(
         if (expanded) OverlayLayout.widthPx(dp(OverlayLayout.TOUCH)) else dp(OverlayLayout.TOUCH), WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        windowType,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT
-    ).apply { gravity = Gravity.TOP or Gravity.LEFT }
+    ).apply { gravity = Gravity.TOP or Gravity.LEFT; token = windowToken }
     init {
         render()
         windows.addView(root, params)
@@ -212,6 +217,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
             val layout = WindowManager.LayoutParams(width, if (full == null) compactHeight else regularHeight,
                 params.type, params.flags, PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.TOP or Gravity.LEFT
+                token = windowToken
                 x = compact.left
                 y = compact.top
             }

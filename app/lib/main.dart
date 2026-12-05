@@ -22,6 +22,7 @@ class ChessPilotApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       brightness: Brightness.dark,
+      splashFactory: InkRipple.splashFactory,
       scaffoldBackgroundColor: const Color(0xff111019),
       colorScheme: ColorScheme.fromSeed(
         seedColor: const Color(0xffb6a4ff),

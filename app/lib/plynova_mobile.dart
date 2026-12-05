@@ -972,8 +972,9 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
         ],
       ),
     );
-    if (mounted && allowed == true)
+    if (mounted && allowed == true) {
       pilot.configure({'cloud_analysis': true, 'cloud_tablebase': true});
+    }
   }
 
   Future<void> _analyzeFen() async {
@@ -1000,8 +1001,9 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
         ],
       ),
     );
-    if (mounted && input != null && input.isNotEmpty)
+    if (mounted && input != null && input.isNotEmpty) {
       pilot.command('analyze', {'fen': input});
+    }
   }
 
   Widget _metric(String label, String value) => Column(

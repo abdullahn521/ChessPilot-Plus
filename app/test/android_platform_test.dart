@@ -59,6 +59,10 @@ void main() {
       expect(find.byType(Slider), findsNothing);
       await tester.tap(find.text('Engine'));
       await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, -340));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Advanced'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Advanced'));
       await tester.pumpAndSettle();
       final depthSlider = tester.widget<Slider>(find.byType(Slider));

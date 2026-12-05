@@ -1,0 +1,55 @@
+name: PlyNova Android visual verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.92.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned Flutter, Rust and NDK
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --target x86_64-linux-android
+          flutter_version="$(jq -r .flutter app/.fvmrc)"
+          git clone --depth 1 --branch "$flutter_version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Prepare emulator engine assets
+        shell: pwsh
+        run: ./tool/prepare_android.ps1 -AndroidSdk $env:ANDROID_HOME -Abis x86_64
+      - name: Prepare Flutter dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: Enable KVM for the hosted emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Measure and exercise Android views
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: false
+          script: |
+            cd app/android
+            bash ./gradlew :app:connectedDebugAndroidTest -Ptarget-platform=android-x64
+            adb pull /sdcard/Android/data/io.github.abdullahn521.chesspilotplus/files/plynova-evidence ../../plynova-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plynova-android-emulator-screenshots
+          path: plynova-evidence/*.png
+          if-no-files-found: error
