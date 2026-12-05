@@ -151,7 +151,7 @@ class OverlayInteractionTest {
         // The tested APK may be uninstalled before Gradle returns. Keep instrumentation evidence
         // with the emulator shell, outside both installed packages and without storage permissions.
         require(name.matches(Regex("[a-z-]+\\.(png|txt)")))
-        val pipes = instrument.uiAutomation.executeShellCommandRw("cat > /data/local/tmp/plynova-evidence/$name")
+        val pipes = instrument.uiAutomation.executeShellCommandRw("dd of=/data/local/tmp/plynova-evidence/$name")
         ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use(write)
         ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use { it.readBytes() }
     }

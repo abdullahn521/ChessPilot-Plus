@@ -14,7 +14,7 @@ and [test results](../RECOGNITION_TEST_RESULTS.md).
 2. Download the signed ARM64 test APK and open it in Android's installer.
    Choose **Update**. If Android rejects the update, leave your existing app
    installed and report the installation message.
-3. Open PlyNova and check version 2.0.3. In **Settings → Share recent logs**,
+3. Open PlyNova and check version 2.0.3. In **Settings → Diagnostics / logs → Share recent logs**,
    verify version code 5 and the source SHA published in the package report.
    Confirm existing settings and history remain available.
 4. Open an offline chess practice board at the normal starting position.

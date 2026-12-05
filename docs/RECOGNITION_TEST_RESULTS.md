@@ -90,3 +90,10 @@ Independent 2.0.4 runs use source
 `cb94b0b5e76811881b05677805fea10d4ab7a91b`.
 [ARM64](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47582937018)
 · [Android visual](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47582937028)
+
+The exact cb94b0b ARM64 workflow completed successfully.
+[Independent ARM64 CI](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47582937018)
+The six Android release JVM tests and signed-package checks passed locally.
+An opt-in Stockfish 19 thread-sweep run timed out while the APK was building.
+Without the concurrent build, the unchanged suite passed 3/3 for Stockfish 19
+and 3/3 for the development engine.
