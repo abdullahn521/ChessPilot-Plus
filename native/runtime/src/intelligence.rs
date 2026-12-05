@@ -80,7 +80,11 @@ impl Intelligence {
 
     pub fn begin(&mut self, generation: u64, fen: &str, remote_allowed: bool) {
         self.clear_position();
-        if fen.len() > 128 || Board::from_str(fen).is_err() {
+        if fen.len() > 128
+            || !fen.is_ascii()
+            || crate::engine::validate_fen(fen).is_err()
+            || Board::from_str(fen).is_err()
+        {
             return;
         }
         self.visible = self
@@ -280,6 +284,20 @@ mod tests {
         assert_eq!(cloud.snapshot()["results"][0]["cached"], true);
         cloud.configure(false);
         assert_eq!(cloud.snapshot()["results"], json!([]));
+    }
+
+    #[test]
+    fn rejects_non_position_text_before_creating_a_network_job() {
+        let mut cloud = Intelligence::default();
+        cloud.configure(true);
+        for raw in [
+            format!("{INITIAL} extra"),
+            INITIAL.replace(" 0 1", " note 1"),
+            INITIAL.replace(" 0 1", " 0 1\nprivate"),
+        ] {
+            cloud.begin(2, &raw, true);
+            assert!(cloud.take(2).is_null());
+        }
     }
 
     #[test]

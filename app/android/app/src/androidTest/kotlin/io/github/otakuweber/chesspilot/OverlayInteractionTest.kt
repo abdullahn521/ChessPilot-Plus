@@ -37,6 +37,7 @@ class OverlayInteractionTest {
                     activity.window.decorView.windowToken)
                 overlay.update(JSONObject("""
                     {"color":"b","automation_ready":true,"engine_ready":true,"turn_confirmed":true,
+                    "board":{"left":0,"top":1100,"size":500},
                     "auto_available":true,"overlay_animations":true,"status":"Ready",
                     "engine_name":"Stockfish 19","search":{"profile":"blitz"},
                     "recent_moves":[{"number":1,"side":"b","san":"e5"}],
@@ -60,6 +61,12 @@ class OverlayInteractionTest {
                 device.findObject(By.desc("Collapse PlyNova Intelligence")).click()
                 assertTrue(device.wait(Until.gone(close), 5_000))
                 assertTrue(device.hasObject(expand))
+                scenario.onActivity { overlay.update(JSONObject()) }
+                device.findObject(expand).click()
+                assertTrue(device.wait(Until.hasObject(By.desc("Next intelligence page")), 5_000))
+                assertTrue(device.takeScreenshot(File(output, "overlay-compact.png")))
+                device.findObject(close).click()
+                assertTrue(device.wait(Until.gone(close), 5_000))
             } finally {
                 scenario.onActivity { overlay.close() }
             }

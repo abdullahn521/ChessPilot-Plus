@@ -87,3 +87,9 @@
 - GitHub run 47548961247 completed successfully. The release source and final app payload are unchanged by intervening workflow and audit commits. The GitHub runner's separate development signing key was used for test validation only; the delivered private candidate uses the archive-compatible certificate.
 - Built LCZero v0.32.1 (Eigen) with the documented 48×5 weights on Linux. In the small 24-reply host probe, both engines returned legal moves. Stockfish converted 12/12 verified mate-in-one trials and LCZero converted 9/12. Raw results and limitations are in the audit. No additional engine was added to the Android package.
 - The corrected hosted visual workflow is run 47549356949. Its pinned x86-64 app build succeeded and the emulator instrumentation step is in progress.
+
+## Final adversarial checks
+
+- Review compared the cloud eligibility path with the underlying chess parser and found that its board builder accepts extra FEN fields. The cloud mailbox now requires the strict UCI FEN format and a legal board before it can enqueue a lookup. A regression fixture checks that extra text, invalid counters and line breaks never become a network job.
+- The chevron now opens paginated native intelligence when the board geometry is unknown. The hosted test covers both a full panel with known geometry and the compact native fallback. Log export also distinguishes a configured log writer from an in-memory-only session.
+- Keep the verified `14eacd6` package as a recoverable binary checkpoint until the hardened source has finished its own package verification and signing comparison. The pending hosted run 47549356949 is useful for diagnosing the emulator interaction before the extended run.

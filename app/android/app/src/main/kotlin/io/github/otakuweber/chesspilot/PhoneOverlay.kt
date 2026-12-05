@@ -202,7 +202,7 @@ internal class PhoneOverlay(
         val width = dp(228)
         val regularHeight = dp(208)
         val compactHeight = dp(118)
-        val full = panelLocation(width, regularHeight)
+        val full = boardBounds()?.let { panelLocation(width, regularHeight) }
         val compact = full ?: panelLocation(width, compactHeight)
         val presentation = OverlayIntelligence(service, full == null, ::closePanel, ::toggle)
         val view = presentation.view.apply { background = glass(14) }

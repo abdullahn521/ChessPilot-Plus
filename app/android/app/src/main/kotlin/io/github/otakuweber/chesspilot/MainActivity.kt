@@ -43,9 +43,14 @@ class MainActivity : FlutterActivity() {
                         val reply=org.json.JSONObject(PlatformBridge.request(org.json.JSONObject().put("command","diagnostics").put("include_tail",true).toString()))
                         check(reply.optBoolean("ok")) {reply.optString("error")}
                         val details=reply.getJSONObject("result")
+                        val fileLogging = when {
+                            !details.isNull("write_error") -> details.optString("write_error")
+                            !details.isNull("log_dir") -> "Active"
+                            else -> "In-memory only"
+                        }
                         val folder=java.io.File(cacheDir,"diagnostics").apply{mkdirs()}
                         val file=java.io.File(folder,"chesspilot-diagnostics.txt")
-                        file.writeText("PlyNova diagnostics\n${details.getJSONObject("system").toString(2)}\nFile logging: ${if (details.isNull("write_error")) "Active" else details.optString("write_error")}\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
+                        file.writeText("PlyNova diagnostics\n${details.getJSONObject("system").toString(2)}\nFile logging: $fileLogging\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
                         val uri=androidx.core.content.FileProvider.getUriForFile(this,"$packageName.diagnostics",file)
                         val send=Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -963,7 +963,7 @@ fn parse_score(parts: &[&str]) -> Option<Score> {
         _ => None,
     }
 }
-fn validate_fen(fen: &str) -> io::Result<()> {
+pub(crate) fn validate_fen(fen: &str) -> io::Result<()> {
     if fen.contains(['\n', '\r', '\0']) {
         return Err(invalid("FEN must be a single line"));
     }
