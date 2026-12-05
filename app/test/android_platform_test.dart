@@ -15,6 +15,7 @@ void main() {
       final calls = <String>[];
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var simulatedCaptureReady = false;
       var platform = <String, dynamic>{
         'touch': false,
         'capture': false,
@@ -38,7 +39,16 @@ void main() {
           final request =
               jsonDecode(call.arguments as String) as Map<String, dynamic>;
           if (request['session'] != id) return null;
-          return jsonEncode(client.request(request));
+          final reply = client.request(request);
+          if (reply['state'] case final Map nativeState
+              when simulatedCaptureReady) {
+            nativeState.addAll(<String, dynamic>{
+              'engine_ready': true,
+              'capture_ready': true,
+              'automation_ready': true,
+            });
+          }
+          return jsonEncode(reply);
         }
         return null;
       });
@@ -72,6 +82,8 @@ void main() {
       expect(depthSlider.max, 30);
       expect(depthSlider.divisions, 22);
       await tester.scrollUntilVisible(find.text('Bullet'), 220);
+      await tester.ensureVisible(find.text('Bullet'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Bullet'));
       await tester.pumpAndSettle();
       expect(first.state!['search']['search_mode'], 'adaptive');
@@ -88,10 +100,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(first.state!['auto_recognition'], false);
       await tester.scrollUntilVisible(find.text('Overlay animations'), 250);
+      await tester.ensureVisible(find.text('Overlay animations'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Overlay animations'));
       await tester.pumpAndSettle();
       expect(first.state!['overlay_animations'], false);
       await tester.scrollUntilVisible(find.text('Cloud intelligence'), 250);
+      await tester.ensureVisible(find.text('Cloud intelligence'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Cloud intelligence'));
       await tester.pumpAndSettle();
       expect(find.text('Enable cloud intelligence?'), findsOneWidget);
@@ -157,16 +173,13 @@ void main() {
         calls,
         containsAllInOrder(['connect', 'enableTouch', 'startCapture']),
       );
+      simulatedCaptureReady = true;
       first.configure({'color': 'w'});
-      await tester.pump();
-      first.state!.addAll({
-        'engine_ready': true,
-        'capture_ready': true,
-        'automation_ready': true,
-      });
-      first.notifyListeners();
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Play Next Move'), findsNothing);
+      expect(first.state!['capture_ready'], isTrue, reason: first.error);
+      await tester.drag(find.byType(ListView), const Offset(0, 680));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Show floating controls'));
       await tester.pump();
       await tester.tap(find.text('Show floating controls'));

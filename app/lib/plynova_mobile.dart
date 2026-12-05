@@ -164,27 +164,6 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
         ),
       ),
       const SizedBox(height: 14),
-      widget.setup,
-      if (capture) ...[
-        const SizedBox(height: 11),
-        FilledButton.icon(
-          onPressed: () => pilot.platformAction('showControls'),
-          icon: const Icon(Icons.open_in_new),
-          label: const Text('Show floating controls'),
-        ),
-        if ((state['missed_scans'] as int? ?? 0) >= 6)
-          TextButton(
-            onPressed: busy ? null : () => pilot.platformAction('scanBoard'),
-            child: const Text('Board scans paused. Show the board and rescan'),
-          ),
-      ],
-      if (pilot.error != null && state['engine_ready'] != true)
-        TextButton.icon(
-          onPressed: busy ? null : () => pilot.command('initialize_engine'),
-          icon: const Icon(Icons.refresh),
-          label: const Text('Retry engine setup'),
-        ),
-      const SizedBox(height: 13),
       _panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -221,6 +200,28 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           ],
         ),
       ),
+      const SizedBox(height: 13),
+      if (capture) ...[
+        const SizedBox(height: 11),
+        FilledButton.icon(
+          onPressed: () => pilot.platformAction('showControls'),
+          icon: const Icon(Icons.open_in_new),
+          label: const Text('Show floating controls'),
+        ),
+        if ((state['missed_scans'] as int? ?? 0) >= 6)
+          TextButton(
+            onPressed: busy ? null : () => pilot.platformAction('scanBoard'),
+            child: const Text('Board scans paused. Show the board and rescan'),
+          ),
+      ],
+      widget.setup,
+      if (pilot.error != null && state['engine_ready'] != true)
+        TextButton.icon(
+          onPressed: busy ? null : () => pilot.command('initialize_engine'),
+          icon: const Icon(Icons.refresh),
+          label: const Text('Retry engine setup'),
+        ),
+      const SizedBox(height: 13),
       if (state['new_game_hint'] == true) ...[
         TextButton.icon(
           onPressed: busy ? null : () => pilot.platformAction('confirmRestart'),

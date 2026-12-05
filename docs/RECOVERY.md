@@ -66,3 +66,9 @@
 
 - A standard-path local build exhausted the 8 GiB workspace during Android asset merging. The archived code is now building in a fresh, ordinary-path scratch checkout. It reuses the checksum-verified NDK outputs and runs the same package verifier before placing a candidate in the release folder.
 - GitHub manual dispatch for the new visual workflow returned 404 because the file is only on the corrective branch. A branch push trigger now starts visual verification without changing the protected default branch.
+
+## First verified binary and review follow-ups
+
+- The archived source from `b8b47e5` assembled in a fresh scratch checkout. Package verification passed for ARM64 libraries, Flutter AOT code, required components, alignment, both NNUE payloads, model and licensing. Its development certificate matches the protected APK archives. The candidate is kept as build evidence while the final source fixes are rebuilt.
+- Review found that immutable Android PendingIntent identity still ignored extras. Capture notification actions now also have an epoch-specific data URI so an old notification cannot acquire a newer capture epoch through token reuse. Home profile and action placement were adjusted after a Flutter interaction test exposed controls below the fold. Updated the test's MethodChannel fixture to consistently simulate readiness through native snapshots.
+- The host configuration sweep exercised both engines at all twenty combinations of 1/2/4/6/8 threads and 64/128/256/512 MiB hash, with three fixed-time positions per combination. This is an exploratory host run only. The benchmark script is in `tool/benchmark_engine_candidates.py`.

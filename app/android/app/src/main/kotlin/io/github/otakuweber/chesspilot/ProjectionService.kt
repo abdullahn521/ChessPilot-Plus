@@ -166,7 +166,10 @@ class ProjectionService : Service() {
             .setContentText("Play or Auto on your shared board. Stop cancels automation.")
             .setContentIntent(dashboard).setOngoing(true)
         for ((action, label) in listOf(PLAY to "Play", STOP to "Stop moves", EXIT to "Exit")) {
-            val pending = PendingIntent.getService(this, action.hashCode(), Intent(this, ProjectionService::class.java).setAction(action).putExtra("capture_epoch", epoch), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val request = Intent(this, ProjectionService::class.java).setAction(action)
+                .setData(android.net.Uri.parse("plynova://capture/$epoch/$action"))
+                .putExtra("capture_epoch", epoch)
+            val pending = PendingIntent.getService(this, action.hashCode(), request, PendingIntent.FLAG_IMMUTABLE)
             builder.addAction(Notification.Action.Builder(null, label, pending).build())
         }
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
