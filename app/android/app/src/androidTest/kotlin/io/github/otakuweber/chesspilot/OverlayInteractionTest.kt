@@ -32,7 +32,6 @@ class OverlayInteractionTest {
         try {
             label(instrument, "Home", timeoutMs = 90_000)
             label(instrument, "PlyNova Intelligence", contains = true, timeoutMs = 10_000)
-            photograph(instrument, "home")
             for (screen in listOf("Engine", "History", "Settings")) {
                 tap(instrument, label(instrument, screen))
                 instrument.waitForIdleSync()
@@ -40,6 +39,10 @@ class OverlayInteractionTest {
                 photograph(instrument, screen.lowercase())
             }
             tap(instrument, label(instrument, "Home"))
+            label(instrument, "PlyNova Intelligence", contains = true)
+            instrument.waitForIdleSync()
+            SystemClock.sleep(300)
+            photograph(instrument, "home")
             instrument.runOnMainSync {
                 overlay = PhoneOverlay(activity, activity.windowManager, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                     activity.window.decorView.windowToken).apply {

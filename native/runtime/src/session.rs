@@ -1296,7 +1296,12 @@ impl Session {
                     state.engine_name = engine.identity.clone();
                     state.engine_variant = match used_path.file_name().and_then(|name| name.to_str()) {
                         Some("libstockfish_dotprod.so" | "libstockfish_dev_dotprod.so") => Some("ARM64 dot product"),
-                        Some("libstockfish.so" | "libstockfish_dev.so") => Some("ARM64 baseline"),
+                        Some("libstockfish.so" | "libstockfish_dev.so") => match std::env::consts::ARCH {
+                            "aarch64" => Some("ARM64 baseline"),
+                            "arm" => Some("ARMv7 baseline"),
+                            "x86_64" => Some("x86-64 baseline"),
+                            _ => None,
+                        },
                         _ => None,
                     };
                     state.engine_executable = used_path.file_name().map(|name| name.to_string_lossy().into_owned());
