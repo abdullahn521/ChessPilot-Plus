@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 50
     env:
       RUSTUP_TOOLCHAIN: 1.92.0
-      CHESSPILOT_LOG_DIR: ${{ runner.temp }}/chesspilot-test-logs
+      CHESSPILOT_LOG_DIR: ${{ github.workspace }}/native/target/ci-logs
       CHESSPILOT_LIBRARY_PATH: ${{ github.workspace }}/native/target/debug/deps/libchesspilot_runtime.so
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze --no-pub
-          flutter test --no-pub test/android_platform_test.dart
+          flutter test --no-pub
       - name: Build and verify ARM64 test candidate
         shell: pwsh
         run: ./tool/build_android.ps1 -AndroidSdk $env:ANDROID_HOME -Arm64Only -AllowDevelopmentSigning
@@ -55,6 +55,7 @@ jobs:
         working-directory: app/android
         run: bash ./gradlew :app:testReleaseUnitTest -Ptarget-platform=android-arm64
       - uses: actions/upload-artifact@v4
+        if: github.event.repository.private
         with:
           name: ChessPilot-Plus-android-arm64-test-candidate
           path: dist/*/android/ChessPilot-Plus-*-android-arm64.apk
