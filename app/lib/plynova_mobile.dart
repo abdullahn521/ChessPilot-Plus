@@ -228,11 +228,11 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                 if (state['ponder_hits'] case final num value)
                   _metric('Ponder hits', value.toString()),
                 if (timing['recognition_ms'] case final num value)
-                  _metric('Recognition', '\${value.toInt()} ms'),
+                  _metric('Recognition', '${value.toInt()} ms'),
                 if (timing['validation_ms'] case final num value)
-                  _metric('Validation', '\${value.toInt()} ms'),
+                  _metric('Validation', '${value.toInt()} ms'),
                 if (timing['confirmed_ms'] case final num value)
-                  _metric('Confirmed response', '\${value.toInt()} ms'),
+                  _metric('Confirmed response', '${value.toInt()} ms'),
               ],
             ),
             if (tablebase['result'] case final Map result)
@@ -379,8 +379,9 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   FilledButton(
                     onPressed: () {
                       final parsed = int.tryParse(input);
-                      if (parsed != null && parsed >= min && parsed <= max)
+                      if (parsed != null && parsed >= min && parsed <= max) {
                         Navigator.pop(context, parsed);
+                      }
                     },
                     child: const Text('Apply'),
                   ),
@@ -461,10 +462,11 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
               await Clipboard.setData(
                 ClipboardData(text: game['pgn'] as String),
               );
-              if (mounted)
+              if (mounted) {
                 ScaffoldMessenger.of(
                   context,
                 ).showSnackBar(const SnackBar(content: Text('PGN copied')));
+              }
             },
             icon: const Icon(Icons.copy_all_outlined),
           ),
@@ -626,8 +628,9 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   ],
                 ),
               );
-              if (mounted && allowed == true)
+              if (mounted && allowed == true) {
                 pilot.configure({'cloud_tablebase': true});
+              }
             },
           ),
           ListTile(

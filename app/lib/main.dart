@@ -944,8 +944,9 @@ class _PilotControlsState extends State<PilotControls> {
                       if (color == null) controller.configure({'mode': 'drag'});
                     },
                     const SingleActivator(LogicalKeyboardKey.keyC): () {
-                      if (color == null)
+                      if (color == null) {
                         controller.configure({'mode': 'click'});
+                      }
                     },
                     const SingleActivator(LogicalKeyboardKey.arrowUp): () {
                       if (color == null) {
