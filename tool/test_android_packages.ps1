@@ -87,7 +87,7 @@ foreach ($variant in $expected.Keys) {
                 if ($hash -ne $asset.Value) { throw "Bundled asset checksum mismatch: $($asset.Key)" }
             } finally { $sha.Dispose(); $stream.Dispose() }
         }
-        foreach ($notice in @('ChessPilot-MIT.txt','Pillow-LICENSE.txt','Stockfish-GPL-3.0.txt','Stockfish-SOURCE.txt')) {
+        foreach ($notice in @('ChessPilot-MIT.txt','chess-LICENSE.txt','Pillow-LICENSE.txt','Stockfish-GPL-3.0.txt','Stockfish-SOURCE.txt')) {
             if (-not $zip.GetEntry("assets/licenses/$notice")) { throw "Missing license notice: $notice" }
         }
     } finally { $zip.Dispose() }

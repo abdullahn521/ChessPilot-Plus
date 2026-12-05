@@ -235,8 +235,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         val profile = search?.optString("profile")?.replaceFirstChar { it.uppercase() } ?: "Blitz"
         val moveData = if (metrics == null || metrics.isNull("reason") || metrics.optString("reason").isEmpty()) "No recent search"
             else "${metrics.optLong("elapsed_ms")} ms · depth ${analysis.optInt("depth")}"
-        panelLabel?.text = "$profile · $moveData
-" +
+        panelLabel?.text = "$profile · $moveData\n" +
             (tablebase?.optString("category")?.let { "Syzygy · $it" } ?: state.optString("status", "Local search"))
     }
 

@@ -124,6 +124,7 @@ val packageAssets by tasks.registering(Sync::class) {
     from("../../../assets/models/chess_detection.onnx")
     from("$engineAssets/licenses") { into("licenses") }
     from("../../../LICENSE") { into("licenses"); rename { "ChessPilot-MIT.txt" } }
+    from("../../../native/runtime/third_party/chess-LICENSE.txt") { into("licenses") }
     from("../../../native/runtime/third_party/Pillow-LICENSE.txt") { into("licenses") }
     from("$engineAssets/networks/nn-1a298aa575a0.nnue") { into("networks") }
     into(generatedAssets)
