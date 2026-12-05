@@ -1,6 +1,7 @@
 package io.github.otakuweber.chesspilot
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -10,15 +11,19 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.view.*
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -34,7 +39,9 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private var closed = false
     private var layoutPending = true
     private var epoch = 0L
-    private var lastBounds: Rect? = null
+    private val location = IntArray(2)
+    private val bounds = Rect()
+    private val lastBounds = Rect()
     private var state = JSONObject()
     private var bubble: ImageButton? = null
     private val bubbleLogo by lazy {
@@ -43,20 +50,28 @@ class PhoneOverlay(private val service: AccessibilityService) {
             BitmapFactory.Options().apply {inSampleSize=4}))
     }
     private val stopIcon by lazy {service.getDrawable(R.drawable.ic_overlay_stop)}
-    private var identity: TextView? = null
-    private var title: TextView? = null
-    private var play: Button? = null
-    private var auto: Button? = null
-    private var stop: Button? = null
+    private var menu = false
+    private var commandError: String? = null
+    private var lastControls: Controls? = null
+    private var side: Button? = null
+    private var reset: ImageButton? = null
+    private var details: Button? = null
+    private var play: ImageButton? = null
+    private var auto: ImageButton? = null
+    private var stop: ImageButton? = null
+    private val iconTint = ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(0xFF9DA7B7.toInt(), Color.WHITE)
+    )
+    private val statusTint = ColorStateList.valueOf(0xFFFFDA91.toInt())
     private val root = LinearLayout(service).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply { setColor(Color.rgb(38, 43, 40)); setStroke(dp(1), Color.rgb(67, 91, 73)) }
         clipToOutline = true
         elevation = 0f
     }
     // Secure overlays block the whole capture on some devices; the bridge masks our measured bounds.
     private val params = WindowManager.LayoutParams(
-        dp(if (expanded) 216 else 48), WindowManager.LayoutParams.WRAP_CONTENT,
+        dp(if (expanded) OverlayLayout.WIDTH else OverlayLayout.TOUCH), WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -92,7 +107,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         if (closed) return false
         val safe = usable()
         val width = root.width.takeIf { it > 0 } ?: params.width
-        val height = root.height.takeIf { it > 0 } ?: dp(48)
+        val height = root.height.takeIf { it > 0 } ?: dp(OverlayLayout.TOUCH)
         val x = if (right) (safe.right-width).coerceAtLeast(safe.left) else safe.left
         val y = safe.top + ((safe.height()-height).coerceAtLeast(0)*vertical).roundToInt()
         if (params.x != x || params.y != y) {
@@ -106,8 +121,10 @@ class PhoneOverlay(private val service: AccessibilityService) {
         if (closed) return
         val current = PilotRuntime.captureEpoch
         if (current == 0L || root.width <= 0 || root.height <= 0) return
-        val point=IntArray(2);root.getLocationOnScreen(point)
-        val bounds=Rect(point[0]-dp(2),point[1]-dp(2),point[0]+root.width+dp(2),point[1]+root.height+dp(2))
+        root.getLocationOnScreen(location)
+        val margin = dp(2)
+        bounds.set(location[0] - margin, location[1] - margin,
+            location[0] + root.width + margin, location[1] + root.height + margin)
         if (current != epoch || bounds != lastBounds) {
             try { PlatformBridge.overlay(current,bounds.left,bounds.top,bounds.right,bounds.bottom,true) }
             catch(error: Exception) {
@@ -115,25 +132,37 @@ class PhoneOverlay(private val service: AccessibilityService) {
                 if (current==PilotRuntime.captureEpoch) PilotRuntime.stopCapture("Floating controls lost capture mapping: ${error.message}")
                 return
             }
-            epoch=current;lastBounds=bounds
+            epoch = current
+            lastBounds.set(bounds)
         }
         layoutPending=false
     }
     fun inputReady() = !closed && root.isShown && !layoutPending && !dragging && epoch != 0L && epoch == PilotRuntime.captureEpoch
     private fun draggable(view: View, click: () -> Unit) {
         view.setOnClickListener { click() }
+        val handler = Handler(Looper.getMainLooper())
+        var longPressed = false
+        val hold = Runnable {
+            if (view.isShown && view.isLongClickable) longPressed = view.performLongClick()
+        }
         var downX=0f;var downY=0f;var originX=0;var originY=0
         val slop=ViewConfiguration.get(service).scaledTouchSlop
         view.setOnTouchListener { target,event ->
             when(event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX=event.rawX;downY=event.rawY;originX=params.x;originY=params.y;dragging=false
+                    longPressed = false
+                    target.isPressed = true
+                    if (target.isLongClickable) handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (longPressed) return@setOnTouchListener true
                     val dx=event.rawX-downX;val dy=event.rawY-downY
                     if (!dragging && (abs(dx)>slop || abs(dy)>slop)) {
                         dragging=true
+                        handler.removeCallbacks(hold)
+                        target.isPressed = false
                         command("stop")
                     }
                     if (dragging) {
@@ -145,6 +174,8 @@ class PhoneOverlay(private val service: AccessibilityService) {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(hold)
+                    target.isPressed = false
                     val moved=dragging;dragging=false
                     if (moved) {
                         val safe=usable()
@@ -152,170 +183,334 @@ class PhoneOverlay(private val service: AccessibilityService) {
                         vertical=((params.y-safe.top).toFloat()/(safe.height()-root.height).coerceAtLeast(1)).coerceIn(0f,1f)
                         preferences.edit().putBoolean("right",right).putFloat("vertical",vertical).apply()
                         dock()
-                    } else if(event.actionMasked==MotionEvent.ACTION_UP) target.performClick()
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP && !longPressed) target.performClick()
                     true
                 }
                 else -> false
             }
         }
     }
-    private fun button(label: String, description: String, action: () -> Unit): Button = Button(service).apply {
-        text=label;contentDescription=description;isAllCaps=false;textSize=13f
-        setTypeface(null,Typeface.BOLD);isSingleLine=true;includeFontPadding=false
-        stateListAnimator=null;elevation=0f
-        minimumWidth=dp(48);minimumHeight=dp(48)
-        setPadding(dp(4),0,dp(4),0)
-        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),
-            intArrayOf(Color.rgb(117,128,121),Color.WHITE)))
-        background=RippleDrawable(ColorStateList.valueOf(0x28FFFFFF),GradientDrawable().apply {
-            setColor(Color.WHITE);cornerRadius=dp(10).toFloat()
-        },null)
-        backgroundTintList=buttonTint(Color.rgb(54,73,59),Color.rgb(61,123,70))
-        setOnClickListener { action() }
+    private fun fill(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
     }
-    private fun buttonTint(normal: Int, active: Int=normal) = ColorStateList(
-        arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_activated),intArrayOf()),
-        intArrayOf(Color.rgb(47,54,49),active,normal)
-    )
-    private fun command(name: String, values: JSONObject=JSONObject()) {
-        try { state=PilotRuntime.command(name,values).getJSONObject("state");update(state) }
-        catch(error: Exception) { PilotRuntime.platformError=error.message;title?.text="Open app for details" }
+
+    private fun glass(radius: Int): LayerDrawable {
+        val corner = dp(radius).toFloat()
+        val surface = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xF5363D4C.toInt(), 0xF2191D28.toInt())).apply {
+            cornerRadius = corner
+        }
+        val reflection = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0x32FFFFFF, 0x08FFFFFF, 0x00FFFFFF)).apply {
+            cornerRadius = corner
+            setStroke(dp(1), 0x34FFFFFF)
+        }
+        return LayerDrawable(arrayOf(surface, reflection))
     }
+
+    private fun ripple(normal: Int, active: Int = normal, radius: Int = 11): RippleDrawable {
+        val inset = dp(2)
+        fun tile(color: Int) = InsetDrawable(fill(color, radius), inset)
+        val tiles = StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled), tile(0xFF292D38.toInt()))
+            addState(intArrayOf(android.R.attr.state_selected), tile(active))
+            addState(intArrayOf(), tile(normal))
+        }
+        return RippleDrawable(ColorStateList.valueOf(0x36AFC8FF), tiles, tile(Color.WHITE))
+    }
+
+    private fun icon(resource: Int, description: String, action: () -> Unit): ImageButton =
+        ImageButton(service).apply {
+            setImageResource(resource)
+            contentDescription = description
+            tooltipTextCompat(description)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            imageTintList = iconTint
+            stateListAnimator = null
+            background = ripple(TILE)
+            setOnClickListener { action() }
+        }
+
+    private fun View.tooltipTextCompat(value: String) {
+        if (Build.VERSION.SDK_INT >= 26) tooltipText = value
+    }
+
+    private fun feedback(view: View?, duration: Long = 175) {
+        if (view == null || (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) return
+        view.animate().cancel()
+        view.alpha = 0.78f
+        view.animate().alpha(1f).setDuration(duration).start()
+    }
+
+    private fun command(name: String, values: JSONObject = JSONObject()): Boolean {
+        return try {
+            val next = PilotRuntime.command(name, values).getJSONObject("state")
+            commandError = null
+            update(next)
+            true
+        } catch (error: Exception) {
+            commandError = error.message ?: "Command failed"
+            update(state)
+            false
+        }
+    }
+
     private fun toggle() {
         if (closed) return
-        expanded=!expanded
-        preferences.edit().putBoolean("expanded",expanded).apply()
-        layoutPending=true
+        expanded = !expanded
+        menu = false
+        preferences.edit().putBoolean("expanded", expanded).apply()
+        layoutPending = true
         render()
-        params.width=dp(if(expanded)216 else 48)
-        windows.updateViewLayout(root,params)
+        params.width = dp(if (expanded) OverlayLayout.WIDTH else OverlayLayout.TOUCH)
+        windows.updateViewLayout(root, params)
         root.post { dock() }
     }
+
+    private fun showMenu(show: Boolean) {
+        menu = show
+        render()
+    }
+
     private fun openApp() {
-        try { service.startActivity(Intent(service,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
-        catch(error: Exception) {PilotRuntime.platformError="Cannot open dashboard: ${error.message}"}
+        try {
+            service.startActivity(Intent(service, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        } catch (error: Exception) {
+            commandError = "Cannot open dashboard: ${error.message}"
+            update(state)
+        }
     }
+
     private fun render() {
-        root.removeAllViews();bubble=null;identity=null;title=null;play=null;auto=null;stop=null
-        (root.background as GradientDrawable).cornerRadius=dp(if(expanded)16 else 24).toFloat()
-        if (expanded) renderPanel() else renderBubble()
+        root.removeAllViews()
+        bubble = null
+        side = null
+        reset = null
+        details = null
+        play = null
+        auto = null
+        stop = null
+        lastControls = null
+        root.background = glass(if (expanded) 15 else 24)
+        if (!expanded) renderBubble() else renderPanel()
         update(state)
+        feedback(root.getChildAt(0))
     }
+
     private fun renderBubble() {
-        root.setPadding(0,0,0,0)
-        val control=ImageButton(service).apply {
-            minimumWidth=dp(48);minimumHeight=dp(48);setPadding(dp(6),dp(6),dp(6),dp(6))
-            scaleType=ImageView.ScaleType.FIT_CENTER;imageTintList=ColorStateList.valueOf(Color.WHITE)
-            stateListAnimator=null;elevation=0f
-            background=RippleDrawable(ColorStateList.valueOf(0x28FFFFFF),GradientDrawable().apply {
-                setColor(Color.WHITE);cornerRadius=dp(24).toFloat()
-            },null)
+        root.setPadding(0, 0, 0, 0)
+        val control = icon(R.drawable.ic_overlay_stop, "Expand ChessPilot+ controls") {}.apply {
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = ripple(TILE, ACTIVE, 24)
         }
-        bubble=control
-        draggable(control) {if(state.optBoolean("busy"))command("stop") else toggle()}
-        root.addView(control,LinearLayout.LayoutParams(-1,dp(48)))
+        bubble = control
+        draggable(control) { if (state.optBoolean("busy")) command("stop") else toggle() }
+        root.addView(control, LinearLayout.LayoutParams(-1, dp(OverlayLayout.TOUCH)))
     }
+
+    private fun panelRow(vararg controls: View): LinearLayout = LinearLayout(service).apply {
+        isBaselineAligned = false
+        for (control in controls) {
+            addView(control, LinearLayout.LayoutParams(0, dp(OverlayLayout.TOUCH), 1f))
+        }
+    }
+
     private fun renderPanel() {
-        root.setPadding(dp(6),dp(2),dp(6),dp(6))
-        val largeText=service.resources.configuration.fontScale>1.3f
-        root.addView(createHeader(largeText))
-        root.addView(View(service).apply {setBackgroundColor(Color.rgb(63,76,66))},
-            LinearLayout.LayoutParams(-1,dp(1)).apply {topMargin=dp(2);bottomMargin=dp(4)})
-        root.addView(createControls(largeText))
-    }
-    private fun createHeader(largeText: Boolean): LinearLayout {
-        val header=LinearLayout(service)
-        val metadata=TextView(service).apply {
-            textSize=12f;setTextColor(Color.rgb(209,219,212));maxLines=if(largeText)2 else 1;ellipsize=TextUtils.TruncateAt.END
-            setTypeface(null,Typeface.BOLD);setPadding(dp(2),0,0,0)
-            gravity=Gravity.CENTER_VERTICAL;contentDescription="Drag controls or tap to open ChessPilot"
+        root.setPadding(dp(OverlayLayout.SIDE_PADDING), dp(OverlayLayout.VERTICAL_PADDING), dp(OverlayLayout.SIDE_PADDING), dp(OverlayLayout.VERTICAL_PADDING))
+        val top: LinearLayout
+        val bottom: LinearLayout
+        stop = icon(R.drawable.ic_overlay_stop, "Stop operation") { command("stop") }.apply {
+            background = ripple(0xFF48343D.toInt())
         }
-        identity=metadata;draggable(metadata) { openApp() }
-        val status=TextView(service).apply {
-            textSize=12f;setTextColor(Color.rgb(171,192,177));maxLines=if(largeText)2 else 1;ellipsize=TextUtils.TruncateAt.END
-            minHeight=dp(20);setPadding(dp(2),0,dp(2),0)
-            contentDescription="Drag controls or tap for status details"
-        }
-        title=status;draggable(status) { openApp() }
-        val information=LinearLayout(service).apply {
-            orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(48)
-            addView(metadata,LinearLayout.LayoutParams(-1,-2))
-            addView(status,LinearLayout.LayoutParams(-1,-2))
-        }
-        header.addView(information,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(button("−","Collapse controls") {toggle()}.apply {
-            textSize=22f;setTypeface(null,Typeface.NORMAL);backgroundTintList=ColorStateList.valueOf(Color.TRANSPARENT)
-        },LinearLayout.LayoutParams(dp(48),dp(48)))
-        return header
-    }
-    private fun createControls(largeText: Boolean): LinearLayout {
-        val controls=LinearLayout(service).apply {
-            isBaselineAligned=false
-            orientation=if(largeText)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        }
-        play=button("Play","Play next move") {command("play")}.apply {
-            backgroundTintList=buttonTint(Color.rgb(61,123,70))
-        }
-        auto=button("Auto","Toggle automatic moves") {command("set_auto",JSONObject().put("enabled",!state.optBoolean("auto_mode")))}
-        stop=button("Stop","Stop ChessPilot") {command("stop")}.apply {backgroundTintList=buttonTint(Color.rgb(132,56,53))}
-        val exit=button("×","Stop sharing and exit ChessPilot") {PilotRuntime.exit(service)}.apply {
-            textSize=22f;setTypeface(null,Typeface.NORMAL);setTextColor(Color.rgb(255,180,171))
-            backgroundTintList=buttonTint(Color.rgb(63,49,49))
-        }
-        for((index,control) in listOf(play,auto,stop,exit).withIndex()) {
-            val size=if(controls.orientation==LinearLayout.HORIZONTAL)LinearLayout.LayoutParams(0,dp(48),1f) else LinearLayout.LayoutParams(-1,dp(48))
-            if(index>0) {
-                if(controls.orientation==LinearLayout.HORIZONTAL) size.marginStart=dp(4) else size.topMargin=dp(4)
+        if (menu) {
+            val back = icon(R.drawable.ic_overlay_back, "Back to controls") { showMenu(false) }
+            val minimise = icon(R.drawable.ic_overlay_minimise, "Minimise") { toggle() }
+            val exit = icon(R.drawable.ic_overlay_exit, "Stop sharing and exit ChessPilot+") {
+                PilotRuntime.exit(service)
             }
-            controls.addView(control,size)
+            top = panelRow(back, minimise, exit)
+            val status = label().apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                background = ripple(TILE)
+            }
+            details = status
+            draggable(status) { openApp() }
+            bottom = panelRow(status, checkNotNull(stop))
+            (status.layoutParams as LinearLayout.LayoutParams).weight = 2f
+        } else {
+            side = label().apply {
+                isSingleLine = true
+                compoundDrawablePadding = dp(2)
+                setOnClickListener { switchSide() }
+            }
+            reset = icon(R.drawable.ic_overlay_reset, "New game") {
+                if (command("new_game")) feedback(reset)
+            }
+            val more = icon(R.drawable.ic_overlay_more, "Controls menu: minimise, game status and exit. Hold to minimise") {}
+            draggable(more) { showMenu(true) }
+            more.setOnLongClickListener { toggle(); true }
+            top = panelRow(checkNotNull(side), checkNotNull(reset), more)
+            play = icon(R.drawable.ic_overlay_play, "Play next move") {
+                if (inputReady()) command("play")
+            }
+            auto = icon(R.drawable.ic_overlay_auto, "Enable automatic moves") {
+                val enabled = !state.optBoolean("auto_mode")
+                if (!enabled || inputReady()) {
+                    if (command("set_auto", JSONObject().put("enabled", enabled))) feedback(auto)
+                }
+            }.apply { background = ripple(TILE, ACTIVE) }
+            bottom = panelRow(checkNotNull(play), checkNotNull(auto), checkNotNull(stop))
         }
-        return controls
+        root.addView(top)
+        root.addView(bottom, LinearLayout.LayoutParams(-1, dp(OverlayLayout.TOUCH)).apply {
+            topMargin = dp(OverlayLayout.ROW_GAP)
+        })
     }
+
+    private fun label() = Button(service).apply {
+        isAllCaps = false
+        includeFontPadding = false
+        minWidth = 0
+        minHeight = 0
+        minimumWidth = 0
+        minimumHeight = 0
+        gravity = Gravity.CENTER
+        stateListAnimator = null
+        setPadding(dp(4), 0, dp(4), 0)
+        setTypeface(null, Typeface.BOLD)
+    }
+
+    private fun switchSide() {
+        val next = if (state.optString("color") == "w") "b" else "w"
+        if (command("new_game", JSONObject().put("color", next))) feedback(side)
+    }
+
+    private data class Controls(
+        val color: String,
+        val busy: Boolean,
+        val automatic: Boolean,
+        val canPlay: Boolean,
+        val canAuto: Boolean,
+        val sharingReady: Boolean,
+        val status: String,
+        val result: String,
+        val error: String?,
+        val depth: Int,
+    )
+
     fun update(snapshot: JSONObject) {
         if (closed) return
-        state=snapshot
-        val busy=state.optBoolean("busy")
-        updateBubble(busy)
-        val color=when(state.optString("color")){"w"->"White";"b"->"Black";else->"Choose color"}
-        identity?.text="$color · ${state.optInt("depth",10)}"
-        title?.text=statusText(busy)
-        title?.setTextColor(if(!state.isNull("error"))Color.rgb(255,180,171) else Color.rgb(171,192,177))
-        updateControls(busy)
-    }
-    private fun updateBubble(busy: Boolean) {
+        state = snapshot
+        val color = snapshot.optString("color")
+        val busy = snapshot.optBoolean("busy")
+        val automatic = snapshot.optBoolean("auto_mode")
+        val result = snapshot.optString("game_result", "").takeUnless { it == "null" }.orEmpty()
+        val sharingReady = snapshot.optBoolean("automation_ready")
+        val canPlay = !busy && result.isEmpty() && (color == "w" || color == "b") &&
+            snapshot.optBoolean("engine_ready") && sharingReady && !automatic
+        val current = Controls(color, busy, automatic, canPlay,
+            automatic || canPlay && snapshot.optBoolean("auto_available"), sharingReady,
+            snapshot.optString("status"), result,
+            commandError ?: if (snapshot.isNull("error")) null else snapshot.optString("error"),
+            snapshot.optInt("depth", 10))
+        val previous = lastControls
+        if (current == previous) return
+        if (current.color != previous?.color) updateSide(current.color)
+        lastControls = current
+
         bubble?.apply {
-            setImageDrawable(if(busy)stopIcon else bubbleLogo)
-            contentDescription=if(busy)"Stop ChessPilot" else "Expand ChessPilot controls"
-            backgroundTintList=buttonTint(if(busy)Color.rgb(132,56,53) else Color.rgb(54,90,61))
+            setImageDrawable(if (busy) stopIcon else bubbleLogo)
+            contentDescription = if (busy) "Stop operation" else "Expand ChessPilot+ controls"
+            isSelected = busy
+        }
+        side?.isEnabled = !busy
+        reset?.apply {
+            isEnabled = !busy
+            val problem = current.error != null
+            if (previous == null || current.error != previous.error || current.result != previous.result) {
+                setImageResource(when {
+                    problem -> R.drawable.ic_overlay_issue
+                    result.isNotEmpty() -> R.drawable.ic_overlay_finish
+                    else -> R.drawable.ic_overlay_reset
+                })
+                contentDescription = if (problem || result.isNotEmpty()) "${statusText(current)}. New game" else "New game"
+                tooltipTextCompat(contentDescription.toString())
+                imageTintList = if (problem || result.isNotEmpty()) statusTint else iconTint
+            }
+        }
+        details?.apply {
+            text = statusText(current)
+            contentDescription = current.error ?: "${statusText(current)}. Search depth ${current.depth}. Open dashboard"
+        }
+        play?.isEnabled = current.canPlay
+        auto?.apply {
+            isEnabled = current.canAuto
+            isSelected = automatic
+            contentDescription = if (automatic) "Disable automatic moves" else "Enable automatic moves"
+            tooltipTextCompat(contentDescription.toString())
+        }
+        stop?.isEnabled = busy || automatic
+    }
+
+    private fun updateSide(color: String) {
+        side?.apply {
+            val white = color == "w"
+            val selected = white || color == "b"
+            val ink = if (white) 0xFF181C25.toInt() else 0xFFF8FAFF.toInt()
+            val surface = if (white) 0xFFF1F3FB.toInt() else 0xFF11141D.toInt()
+            val border = if (white) 0xFFBBC5D7.toInt() else 0xFF65758E.toInt()
+            val tile = fill(surface, 11).apply { setStroke(dp(1), border) }
+            background = RippleDrawable(ColorStateList.valueOf(if (white) 0x300A1A34 else 0x36FFFFFF),
+                InsetDrawable(tile, dp(2)), null)
+            val piece = service.getDrawable(R.drawable.ic_overlay_pawn)?.mutate()?.apply {
+                setTint(ink)
+                setBounds(0, 0, dp(16), dp(16))
+            }
+            setCompoundDrawablesRelative(piece, null, null, null)
+            setTextColor(ink)
+            textSize = 13f
+            text = when (color) { "w" -> "W"; "b" -> "B"; else -> "?" }
+            contentDescription = when (color) {
+                "w" -> "White selected. Switch to Black"
+                "b" -> "Black selected. Switch to White"
+                else -> "No side selected. Select White"
+            }
+            tooltipTextCompat(contentDescription.toString())
+            isSelected = selected
         }
     }
-    private fun statusText(busy: Boolean) = when {
-        state.optString("game_result")=="checkmate"->"Checkmate!"
-        state.optString("game_result")=="stalemate"->"Draw · stalemate"
-        !state.isNull("game_result")->"Game over"
-        state.optString("status")=="Stopping..."->"Stopping…"
-        state.optString("operation")=="auto"->if(state.optString("status").startsWith("Waiting"))"Waiting" else "Auto running"
-        busy->"Working"
-        !state.isNull("error")->"Open app for details"
-        state.optString("color") !in listOf("w","b")->"Choose color in app"
-        !state.optBoolean("automation_ready")->"Restart screen sharing"
-        state.optString("status")=="Stopped"->"Stopped"
-        else->"Ready"
+
+    private fun statusText(controls: Controls) = when {
+        controls.error != null -> "Open details"
+        controls.result == "checkmate" -> "Checkmate"
+        controls.result == "stalemate" -> "Stalemate"
+        controls.result.isNotEmpty() -> "Game over"
+        controls.status == "Stopping..." -> "Stopping…"
+        controls.status.startsWith("Waiting") -> "Waiting"
+        controls.automatic -> "Auto on"
+        controls.busy -> "Working"
+        controls.color != "w" && controls.color != "b" -> "Choose a side"
+        !controls.sharingReady -> "Check sharing"
+        else -> controls.status.ifBlank { "Ready" }
     }
-    private fun updateControls(busy: Boolean) {
-        val ready=!busy && state.isNull("game_result") && state.optBoolean("engine_ready") && state.optBoolean("automation_ready") && state.optString("color") in listOf("w","b")
-        play?.isEnabled=ready && !state.optBoolean("auto_mode")
-        auto?.isEnabled=state.optBoolean("auto_mode") || ready && state.optBoolean("auto_available")
-        auto?.isActivated=state.optBoolean("auto_mode")
-        auto?.isSelected=state.optBoolean("auto_mode")
-        auto?.contentDescription=if(state.optBoolean("auto_mode"))"Turn automatic moves off" else "Turn automatic moves on"
-        stop?.isEnabled=busy || state.optBoolean("auto_mode")
-    }
+
     fun close() {
         if (closed) return
-        closed=true
+        closed = true
         windows.removeViewImmediate(root)
-        if(epoch!=0L && epoch==PilotRuntime.captureEpoch) PlatformBridge.overlay(epoch,0,0,0,0,false)
-        epoch=0
+        if (epoch != 0L && epoch == PilotRuntime.captureEpoch) PlatformBridge.overlay(epoch, 0, 0, 0, 0, false)
+        epoch = 0
+    }
+
+    private companion object {
+        val TILE = 0xFF384252.toInt()
+        val ACTIVE = 0xFF355986.toInt()
     }
 }
