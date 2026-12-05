@@ -446,6 +446,7 @@ impl Session {
             {
                 self.generation.fetch_add(1, Ordering::AcqRel);
                 self.cancel();
+                s.tablebase.clear_position();
             }
             s.analysis = None;
         }
@@ -763,7 +764,9 @@ impl Session {
                         state.status = error.clone();
                         state.error = Some(error);
                     }
-                } else if state.status == "Stopping..." || state.error.is_none() {
+                } else if state.status == "Stopping..."
+                    || (session.cancelled.load(Ordering::Acquire) && state.error.is_none())
+                {
                     state.status = "Stopped".into();
                 }
                 state.busy = false;
@@ -958,6 +961,24 @@ impl Session {
         self.run_moves(true, None)
     }
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    fn record_outcome(
+        &self,
+        state: &mut State,
+        outcome: MoveOutcome,
+        id: u64,
+    ) -> Result<(), String> {
+        played(state, outcome)?;
+        if state.game_result.is_some() {
+            state.tablebase.clear_position();
+            state.history.finish(state.game_result);
+            self.save(state);
+        } else if state.authorized_game && state.history_valid {
+            let live = state.engine_preferences.profile != "bullet";
+            state.tablebase.consider(&state.game.last_fen, id, live);
+        }
+        Ok(())
+    }
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     fn progress(&self, id: u64, target_depth: u32, progress: Progress) -> Result<(), String> {
         let mut state = lock(&self.state);
         if self.generation.load(Ordering::Acquire) != id {
@@ -969,6 +990,7 @@ impl Session {
                 state.status = status.into();
             }
             Progress::Dispatching => {
+                state.tablebase.clear_position();
                 state.input_in_flight = true;
                 state.status = "Playing move...".into();
             }
@@ -985,7 +1007,10 @@ impl Session {
                 });
             }
             Progress::Candidate(analysis) => state.analysis = Some(analysis),
-            Progress::Observed(position) => confirm(&mut state, position)?,
+            Progress::Observed(position) => {
+                state.tablebase.clear_position();
+                confirm(&mut state, position)?;
+            }
             Progress::Position(position) => {
                 state.analysis = None;
                 state.timing = None;
@@ -998,12 +1023,7 @@ impl Session {
                 }
             }
             Progress::Played(outcome) => {
-                played(&mut state, outcome)?;
-                if state.game_result.is_some() {
-                    let result = state.game_result;
-                    state.history.finish(result);
-                    self.save(&state);
-                }
+                self.record_outcome(&mut state, outcome, id)?;
             }
             Progress::Timing {
                 recognition_ms,
@@ -1016,6 +1036,7 @@ impl Session {
                 );
             }
             Progress::Terminal => {
+                state.tablebase.clear_position();
                 state.history_valid = false;
                 let score = state.analysis.as_ref().and_then(|analysis| analysis.score);
                 finish_game(&mut state, score);
@@ -1134,15 +1155,7 @@ impl Session {
                         return Err(error);
                     }
                     match result {
-                        Ok(Some(outcome)) => {
-                            played(&mut state, outcome)?;
-                            if state.game_result.is_some() {
-                                let result = state.game_result;
-                                state.history.finish(result);
-                                session.save(&state);
-                            }
-                            Ok(())
-                        },
+                        Ok(Some(outcome)) => session.record_outcome(&mut state, outcome, id),
                         Ok(None) => Ok(()),
                         Err(error) => {
                             move_failed(&mut state, &error);
@@ -1461,6 +1474,22 @@ mod tests {
                 assert!(!state.history_valid);
             }
         }
+    }
+    #[test]
+    fn completed_recognition_reset_preserves_the_new_generation_status() {
+        let session = Arc::new(Session::default());
+        session
+            .launch("scan", |session, _| {
+                let mut state = lock(&session.state);
+                clear_game(&mut state, Some(Color::White));
+                session.generation.fetch_add(1, Ordering::AcqRel);
+                state.status = "Board orientation verified".into();
+                Ok(())
+            })
+            .unwrap();
+        lock(&session.worker).take().unwrap().join().unwrap();
+        assert_eq!(session.snapshot()["status"], "Board orientation verified");
+        assert_eq!(session.snapshot()["busy"], false);
     }
     #[test]
     fn reset_waits_for_stopped_workers_and_preserves_a_concurrent_capture_loss() {

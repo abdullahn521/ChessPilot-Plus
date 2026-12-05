@@ -1,6 +1,7 @@
 package io.github.otakuweber.chesspilot
 
 import android.net.Uri
+import android.os.SystemClock
 import org.json.JSONObject
 import java.net.URL
 import java.util.concurrent.Executors
@@ -26,6 +27,7 @@ internal object CloudTablebase {
                     .appendQueryParameter("fen", job.getString("fen")).build()
                 val connection = URL(url.toString()).openConnection() as HttpsURLConnection
                 try {
+                    val deadline = SystemClock.elapsedRealtime() + 1_900
                     connection.connectTimeout = 1_200
                     connection.readTimeout = 1_200
                     connection.instanceFollowRedirects = false
@@ -36,12 +38,19 @@ internal object CloudTablebase {
                         connection.inputStream.use { stream ->
                             val output = java.io.ByteArrayOutputStream()
                             val buffer = ByteArray(4096)
+                            var completed = false
                             while (output.size() <= 65_536) {
+                                if (SystemClock.elapsedRealtime() >= deadline) break
                                 val count = stream.read(buffer)
-                                if (count < 0) break
+                                if (count < 0) {
+                                    completed = true
+                                    break
+                                }
                                 output.write(buffer, 0, count)
                             }
-                            if (output.size() <= 65_536) result = JSONObject(output.toString(Charsets.UTF_8.name()))
+                            if (completed && output.size() <= 65_536 && SystemClock.elapsedRealtime() < deadline) {
+                                result = JSONObject(output.toString(Charsets.UTF_8.name()))
+                            }
                         }
                     }
                 } finally {
