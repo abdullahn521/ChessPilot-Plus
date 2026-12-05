@@ -46,7 +46,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.otakuweber.chesspilot"
+        applicationId = "io.github.abdullahn521.chesspilotplus"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

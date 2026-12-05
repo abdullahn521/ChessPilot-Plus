@@ -80,9 +80,9 @@ void main() {
         find.textContaining('App management (or See all apps)'),
         findsOneWidget,
       );
-      await tester.ensureVisible(find.text('Open ChessPilot App info'));
+      await tester.ensureVisible(find.text('Open ChessPilot+ App info'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Open ChessPilot App info'));
+      await tester.tap(find.text('Open ChessPilot+ App info'));
       await tester.pump();
       expect(calls, contains('appInfo'));
       await tester.ensureVisible(find.text('Open accessibility settings'));
@@ -139,6 +139,17 @@ void main() {
       await tester.pump();
       expect(second.state!['depth'], 22);
       expect(second.error, isNull);
+      expect(second.state!['color'], 'w');
+      final updated = client.request({
+        'command': 'new_game',
+        'session': id,
+        'color': 'b',
+      });
+      expect(updated['session'], id);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(second.state!['color'], 'b');
+      expect(second.state!['depth'], 22);
+      expect(second.state!['auto_mode'], false);
       second.dispose();
     },
   );

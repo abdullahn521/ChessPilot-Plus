@@ -136,11 +136,33 @@ class _PilotControlsState extends State<PilotControls> {
     }
   }
 
-  void selectColor(String value) =>
-      controller.configure({'color': value == 'White' ? 'w' : 'b'});
+  bool get gameControlsBusy =>
+      controller.isAndroid && controller.state?['busy'] == true;
+
+  void selectColor(String value) {
+    final side = {'color': value == 'White' ? 'w' : 'b'};
+    if (controller.isAndroid) {
+      if (!gameControlsBusy) controller.command('new_game', side);
+    } else {
+      controller.configure(side);
+    }
+  }
+
   void changeColor() {
-    controller.command('stop');
-    controller.configure({'color': null});
+    if (controller.isAndroid) {
+      if (!gameControlsBusy) controller.command('new_game', {'color': null});
+    } else {
+      controller.command('stop');
+      controller.configure({'color': null});
+    }
+  }
+
+  void newGame() {
+    if (controller.isAndroid) {
+      if (!gameControlsBusy) controller.command('new_game');
+    } else {
+      changeColor();
+    }
   }
 
   void refresh() {
@@ -248,17 +270,17 @@ class _PilotControlsState extends State<PilotControls> {
               ? null
               : IconButton(
                   tooltip: 'Change color',
-                  onPressed: changeColor,
+                  onPressed: gameControlsBusy ? null : changeColor,
                   icon: const Icon(Icons.arrow_back, size: 20),
                   padding: EdgeInsets.zero,
                 ),
         ),
-        const Expanded(
+        Expanded(
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              'ChessPilot',
-              style: TextStyle(
+              controller.isAndroid ? 'ChessPilot+' : 'ChessPilot',
+              style: const TextStyle(
                 color: Color(0xff4caf50),
                 fontSize: 26,
                 fontWeight: FontWeight.bold,
@@ -415,11 +437,11 @@ class _PilotControlsState extends State<PilotControls> {
         title: const Text('Touch control for chess moves'),
         content: const SingleChildScrollView(
           child: Text(
-            'ChessPilot uses Android Accessibility to tap and drag chess pieces when you start Play or Auto. '
+            'ChessPilot+ uses Android Accessibility to tap and drag chess pieces when you start Play or Auto. '
             'The touch service does not read accessibility window text.\n\n'
             'Screen sharing is a separate permission. Captured images are processed on your device. '
             'Stop pauses moves; Exit also ends screen sharing.\n\n'
-            'Continue to Android settings, then choose ChessPilot touch control. You can disable it there at any time.',
+            'Continue to Android settings, then choose ChessPilot+ touch control. You can disable it there at any time.',
           ),
         ),
         actions: [
@@ -468,7 +490,7 @@ class _PilotControlsState extends State<PilotControls> {
             const SizedBox(height: 6),
             Text(
               !touch
-                  ? 'Allow ChessPilot to tap and drag chess pieces. Turn on ChessPilot touch control in Android Accessibility.'
+                  ? 'Allow ChessPilot+ to tap and drag chess pieces. Turn on ChessPilot+ touch control in Android Accessibility.'
                   : ready
                   ? 'Switch to your board. Use the movable bubble for Play, Auto and Stop.'
                   : preparing
@@ -476,7 +498,7 @@ class _PilotControlsState extends State<PilotControls> {
                   : sharing
                   ? failure ??
                         'Capture is not ready. Restart sharing to reconnect your display.'
-                  : 'Share your entire display so ChessPilot can read the board. Allow notifications for visible Stop and Exit controls while sharing.',
+                  : 'Share your entire display so ChessPilot+ can read the board. Allow notifications for visible Stop and Exit controls while sharing.',
               style: const TextStyle(fontSize: 13, color: Colors.white70),
             ),
             const SizedBox(height: 10),
@@ -493,19 +515,19 @@ class _PilotControlsState extends State<PilotControls> {
                 ),
                 children: [
                   const Text(
-                    'If Android shows “Restricted setting”, open ChessPilot App info, tap the three-dot menu, '
+                    'If Android shows “Restricted setting”, open ChessPilot+ App info, tap the three-dot menu, '
                     'and choose Allow restricted settings if you trust this installation. '
-                    'If the menu is missing, open Settings → Apps → App management (or See all apps) → ChessPilot yourself. '
+                    'If the menu is missing, open Settings → Apps → App management (or See all apps) → ChessPilot+ yourself. '
                     'Some phones hide this menu when App info is opened from a shortcut. '
-                    'Then return to Accessibility and enable ChessPilot touch control.\n\n'
+                    'Then return to Accessibility and enable ChessPilot+ touch control.\n\n'
                     'The option varies by phone and may be unavailable on managed devices. '
-                    'ChessPilot cannot enable this permission for you.',
+                    'ChessPilot+ cannot enable this permission for you.',
                     style: TextStyle(fontSize: 13, color: Colors.white70),
                   ),
                   TextButton.icon(
                     onPressed: () => controller.platformAction('appInfo'),
                     icon: const Icon(Icons.info_outline),
-                    label: const Text('Open ChessPilot App info'),
+                    label: const Text('Open ChessPilot+ App info'),
                   ),
                 ],
               ),
@@ -729,7 +751,7 @@ class _PilotControlsState extends State<PilotControls> {
                       child: const Text('Details'),
                     )
                   : OutlinedButton(
-                      onPressed: changeColor,
+                      onPressed: gameControlsBusy ? null : newGame,
                       child: const Text('New game'),
                     ),
             ),
@@ -756,14 +778,18 @@ class _PilotControlsState extends State<PilotControls> {
               children: [
                 Expanded(
                   child: FilledButton(
-                    onPressed: () => selectColor('White'),
+                    onPressed: gameControlsBusy
+                        ? null
+                        : () => selectColor('White'),
                     child: const Text('White'),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: FilledButton(
-                    onPressed: () => selectColor('Black'),
+                    onPressed: gameControlsBusy
+                        ? null
+                        : () => selectColor('Black'),
                     child: const Text('Black'),
                   ),
                 ),
