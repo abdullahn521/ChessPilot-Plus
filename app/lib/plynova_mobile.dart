@@ -21,7 +21,6 @@ class _PlyNovaMobile extends StatefulWidget {
 
 class _PlyNovaMobileState extends State<_PlyNovaMobile> {
   int section = 0;
-  int lastEnginePanelRequest = 0;
   List<Map<String, dynamic>> games = [];
   Map<String, dynamic>? review;
   int selectedMove = 0;
@@ -30,6 +29,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
   Map<String, dynamic> get state => pilot.state!;
   Map get search => state['search'] as Map? ?? {};
   Map get tablebase => state['tablebase'] as Map? ?? {};
+  Map get intelligence => state['intelligence'] as Map? ?? {};
   bool get busy => state['busy'] == true;
 
   static const _destinations = [
@@ -58,19 +58,9 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
   }
 
   @override
-  void didUpdateWidget(covariant _PlyNovaMobile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final request = pilot.platformState?['engine_panel_request'] as int? ?? 0;
-    if (request > lastEnginePanelRequest) {
-      lastEnginePanelRequest = request;
-      section = 1;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: widget.header,
+      title: section == 0 ? widget.header : Text(_destinations[section].label),
       titleSpacing: 14,
       scrolledUnderElevation: 0,
     ),
@@ -95,6 +85,10 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
     bottomNavigationBar: NavigationBar(
       selectedIndex: section,
       onDestinationSelected: _go,
+      height: 66,
+      backgroundColor: const Color(0xff191824),
+      indicatorColor: const Color(0xff3c305c),
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       destinations: _destinations,
     ),
   );
@@ -108,38 +102,68 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
       _ => 'Unconfirmed',
     };
     return [
-      _panel(
-        child: Row(
+      Container(
+        decoration: BoxDecoration(
+          color: const Color(0xff222031),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xff4b3f65)),
+        ),
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SizedBox.square(
-              dimension: 53,
-              child: CustomPaint(painter: _NovaMark()),
-            ),
-            const SizedBox(width: 14),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Board session',
+            Row(
+              children: [
+                const SizedBox.square(
+                  dimension: 43,
+                  child: CustomPaint(painter: _NovaMark()),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'PlyNova Intelligence',
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 5),
-                  Text(
-                    state['engine_ready'] == true
-                        ? 'Engine ready · $side'
-                        : 'Preparing Stockfish',
-                    style: const TextStyle(color: Color(0xffbeb8ce)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 7,
+              children: [
+                _statusTag(
+                  state['engine_ready'] == true
+                      ? 'Engine ready'
+                      : 'Engine starting',
+                  Icons.memory_outlined,
+                ),
+                _statusTag(
+                  capture ? 'Capture ready' : 'Screen sharing off',
+                  Icons.screenshot_monitor_outlined,
+                ),
+                if (capture)
+                  _statusTag(
+                    state['turn_confirmed'] == true
+                        ? '$side · board confirmed'
+                        : 'Board unconfirmed',
+                    Icons.grid_3x3,
                   ),
-                ],
-              ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            Text(
+              intelligence['enabled'] == true
+                  ? 'Local engine and cloud analysis available'
+                  : 'Local analysis available offline',
+              style: const TextStyle(color: Color(0xffc9c2d8)),
             ),
           ],
         ),
       ),
-      const SizedBox(height: 13),
+      const SizedBox(height: 14),
       widget.setup,
       if (capture) ...[
         const SizedBox(height: 11),
@@ -197,12 +221,17 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           ],
         ),
       ),
-      if (state['new_game_hint'] == true)
+      if (state['new_game_hint'] == true) ...[
         TextButton.icon(
-          onPressed: busy ? null : () => pilot.command('new_game'),
+          onPressed: busy ? null : () => pilot.platformAction('confirmRestart'),
           icon: const Icon(Icons.refresh),
-          label: const Text('New game? Confirm reset'),
+          label: const Text('Show board and confirm new game'),
         ),
+        TextButton(
+          onPressed: () => pilot.command('dismiss_restart'),
+          child: const Text('Dismiss new-game suggestion'),
+        ),
+      ],
     ];
   }
 
@@ -221,7 +250,12 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
               style: Theme.of(context).textTheme.titleLarge,
             ),
             if (state['engine_variant'] case final String variant)
-              Text(variant),
+              _statusTag(variant, Icons.bolt_outlined),
+            if (state['engine_executable'] case final String executable)
+              Text(executable, style: Theme.of(context).textTheme.bodySmall),
+            if (state['engine_fallback'] case final String fallback)
+              Text(fallback),
+            const SizedBox(height: 12),
             const SizedBox(height: 9),
             Wrap(
               spacing: 15,
@@ -335,6 +369,41 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
       ),
       const SizedBox(height: 12),
       _panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Analysis sources',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.analytics_outlined),
+              title: const Text('Analyse a position'),
+              subtitle: const Text('Paste a FEN for local analysis'),
+              onTap: busy || state['engine_ready'] != true ? null : _analyzeFen,
+            ),
+            _providerState('Lichess Cloud', intelligence['lichess_cloud']),
+            _providerState('Chess Cloud Database', intelligence['chessdb']),
+            if (intelligence['results'] case final List results)
+              for (final result in results.whereType<Map>())
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: Text(
+                    '${switch (result['source']) {
+                      'lichess_cloud' => 'Lichess Cloud',
+                      'chessdb' => 'Chess Cloud Database',
+                      _ => 'Local engine',
+                    }}'
+                    '${result['cached'] == true ? ' · Cached' : ''} · depth ${result['depth']}\n'
+                    '${(result['pv'] as List? ?? const []).join(' ')}',
+                  ),
+                ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      _panel(
         child: ExpansionTile(
           key: const PageStorageKey('android-advanced-engine'),
           tilePadding: EdgeInsets.zero,
@@ -403,6 +472,13 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
               64,
               512,
               (value) => pilot.configure({'hash_mb': value}),
+            ),
+            _number(
+              'Analysis lines (MultiPV)',
+              search['analysis_lines'] as int? ?? 1,
+              1,
+              3,
+              (value) => pilot.configure({'analysis_lines': value}),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -647,15 +723,14 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
       ),
     );
     if (mounted && accepted == true) {
-      setState(() {
-        if (id == null) {
-          pilot.command('clear_history');
-        } else {
-          pilot.command('delete_game', {'id': id});
-        }
-        review = null;
-        _readHistory();
-      });
+      if (id == null) {
+        await pilot.read('clear_history');
+      } else {
+        await pilot.read('delete_game', {'id': id});
+      }
+      if (!mounted) return;
+      setState(() => review = null);
+      await _readHistory();
     }
   }
 
@@ -696,7 +771,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             ),
             onTap: busy || state['color'] == null
                 ? null
-                : () => pilot.configure({'turn_confirmed': true}),
+                : () => pilot.platformAction('confirmTurn'),
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -773,41 +848,41 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             title: const Text('Reset floating control position'),
             onTap: () => pilot.platformAction('resetOverlayPosition'),
           ),
+        ],
+      ),
+    ),
+    const SizedBox(height: 12),
+    _panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Cloud & storage',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Lichess endgame lookup'),
+            title: const Text('Cloud intelligence'),
             subtitle: const Text(
-              'Shares verified endgame positions with Lichess for this session.',
+              'Lichess evaluation, Syzygy and Chess Cloud Database. Local analysis remains available offline.',
             ),
-            value: tablebase['enabled'] == true,
-            onChanged: (on) async {
-              if (!on) {
-                pilot.configure({'cloud_tablebase': false});
-                return;
-              }
-              final allowed = await showDialog<bool>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: const Text('Use Lichess endgame lookup?'),
-                  content: const Text(
-                    'Eligible board positions are sent as chess notation. Only use this with local play or explicitly engine-permitted games.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Enable lookup'),
-                    ),
-                  ],
-                ),
-              );
-              if (mounted && allowed == true) {
-                pilot.configure({'cloud_tablebase': true});
-              }
-            },
+            value: intelligence['enabled'] == true,
+            onChanged: _cloudConsent,
+          ),
+          if (intelligence['enabled'] != true && tablebase['enabled'] == true)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Lichess Syzygy consent'),
+              value: true,
+              onChanged: (_) => pilot.configure({'cloud_tablebase': false}),
+            ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Clear analysis cache'),
+            subtitle: Text(
+              '${intelligence['cache_entries'] ?? 0} saved analyses',
+            ),
+            onTap: () => pilot.command('clear_analysis_cache'),
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -823,10 +898,10 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             onTap: () => showAboutDialog(
               context: context,
               applicationName: 'PlyNova',
-              applicationVersion: '2.0.1',
+              applicationVersion: '2.0.2',
               children: const [
                 Text(
-                  'Based on ChessPilot. Engine by the Stockfish contributors. Optional endgame data by Lichess.',
+                  'Based on ChessPilot. Engine by the Stockfish contributors. Optional analysis from Lichess and Chess Cloud Database.',
                 ),
               ],
             ),
@@ -840,6 +915,94 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
       ),
     ),
   ];
+
+  Widget _statusTag(String label, IconData icon) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: const Color(0xff302944),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: const Color(0xffcbb4ff)),
+          const SizedBox(width: 5),
+          Text(label, style: const TextStyle(fontSize: 12)),
+        ],
+      ),
+    ),
+  );
+
+  Widget _providerState(String label, Object? status) => ListTile(
+    dense: true,
+    contentPadding: EdgeInsets.zero,
+    title: Text(label),
+    trailing: Text(switch (status) {
+      'available' => 'Available',
+      'cached' => 'Cached',
+      'requesting' => 'Checking',
+      'rate_limited' => 'Rate limited',
+      'unavailable' => 'Unavailable',
+      _ => intelligence['enabled'] == true ? 'On for analysis' : 'Off',
+    }),
+  );
+
+  Future<void> _cloudConsent(bool enabled) async {
+    if (!enabled) {
+      pilot.configure({'cloud_analysis': false, 'cloud_tablebase': false});
+      return;
+    }
+    final allowed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Enable cloud intelligence?'),
+        content: const Text(
+          'PlyNova sends eligible chess positions to Lichess and Chess Cloud Database. Use it for analysis, local computers and games that explicitly allow assistance.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Enable'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && allowed == true)
+      pilot.configure({'cloud_analysis': true, 'cloud_tablebase': true});
+  }
+
+  Future<void> _analyzeFen() async {
+    String fen = '';
+    final input = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Analyse a position'),
+        content: TextField(
+          autofocus: true,
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'Position FEN'),
+          onChanged: (text) => fen = text.trim(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, fen),
+            child: const Text('Analyse'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && input != null && input.isNotEmpty)
+      pilot.command('analyze', {'fen': input});
+  }
 
   Widget _metric(String label, String value) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,

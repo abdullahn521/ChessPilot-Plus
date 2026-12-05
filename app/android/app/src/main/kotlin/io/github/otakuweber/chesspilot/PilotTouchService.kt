@@ -67,7 +67,7 @@ class PilotTouchService : AccessibilityService() {
         manualScanPending = false
     }
 
-    fun requestBoardScan(calibrate: Boolean) {
+    fun requestBoardScan(command: String) {
         check(!manualScanPending) { "A board scan is already pending" }
         val epoch = PilotRuntime.captureEpoch
         check(epoch != 0L) { "Start sharing a permitted board first" }
@@ -91,7 +91,7 @@ class PilotTouchService : AccessibilityService() {
                     return@postDelayed
                 }
                 lastScan = android.os.SystemClock.uptimeMillis()
-                runCatching { PilotRuntime.action(if (calibrate) "calibrate_board" else "scan_board") }
+                runCatching { PilotRuntime.action(command) }
                     .onFailure { android.widget.Toast.makeText(this, it.message, android.widget.Toast.LENGTH_SHORT).show() }
             }
         }, 550)

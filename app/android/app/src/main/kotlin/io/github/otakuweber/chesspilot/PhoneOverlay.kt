@@ -5,10 +5,8 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
 import android.view.animation.OvershootInterpolator
 import android.view.animation.DecelerateInterpolator
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -29,6 +27,7 @@ import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -37,7 +36,7 @@ import kotlin.math.roundToInt
 class PhoneOverlay(private val service: AccessibilityService) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val preferences = service.getSharedPreferences("phone_controls", 0)
-    private var expanded = preferences.getBoolean("expanded", false)
+    private var expanded = preferences.getBoolean("expanded", true)
     private var right = preferences.getBoolean("right", true)
     private var vertical = preferences.getFloat("vertical", 0.03f).coerceIn(0f, 1f)
     private var dragging = false
@@ -50,14 +49,15 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private var state = JSONObject()
     private var bubble: ImageButton? = null
     private val bubbleLogo by lazy { service.getDrawable(R.drawable.plynova_mark) }
-    private val stopIcon by lazy {service.getDrawable(R.drawable.ic_overlay_stop)}
+    private val stopIcon by lazy {service.getDrawable(R.drawable.pn_stop)}
     private var panel: LinearLayout? = null
-    private var panelLabel: android.widget.TextView? = null
+    private var intelligence: OverlayIntelligence? = null
+    private var strip: TextView? = null
+    private var inlinePanel = false
     private var panelParams: WindowManager.LayoutParams? = null
     private var panelMeasured = false
     private var lastPanel: Rect? = null
     private var expand: ImageButton? = null
-    private var commandError: String? = null
     private var lastControls: Controls? = null
     private var side: Button? = null
     private var sideFlip: ValueAnimator? = null
@@ -76,7 +76,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     }
     // Secure overlays block the whole capture on some devices; the bridge masks our measured bounds.
     private val params = WindowManager.LayoutParams(
-        dp(if (expanded) OverlayLayout.WIDTH else OverlayLayout.TOUCH), WindowManager.LayoutParams.WRAP_CONTENT,
+        if (expanded) OverlayLayout.widthPx(dp(OverlayLayout.TOUCH)) else dp(OverlayLayout.TOUCH), WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -130,7 +130,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         val margin = dp(2)
         bounds.set(location[0] - margin, location[1] - margin,
             location[0] + root.width + margin, location[1] + root.height + margin)
-        val view = panel
+        val view = panel.takeUnless { inlinePanel }
         if (view != null && (!panelMeasured || view.width == 0 || view.height == 0)) return
         val second = view?.let {
             it.getLocationOnScreen(location)
@@ -158,7 +158,6 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private fun Rect.json() = org.json.JSONArray(listOf(left, top, right, bottom))
 
     private fun boardBounds(): PaneRect? {
-        if (state.optInt("missed_scans") > 0 || state.optBoolean("new_game_hint")) return null
         val board = state.optJSONObject("board") ?: return null
         val left = board.optDouble("left")
         val top = board.optDouble("top")
@@ -167,116 +166,81 @@ class PhoneOverlay(private val service: AccessibilityService) {
         return PaneRect(left.roundToInt(), top.roundToInt(), (left + size).roundToInt(), (top + size).roundToInt())
     }
 
-    private fun panelLocation(height: Int): PaneRect? {
-        val board = boardBounds() ?: return null
+    private fun panelLocation(width: Int, height: Int): PaneRect? {
         val safe = usable()
         root.getLocationOnScreen(location)
         val controls = PaneRect(location[0], location[1], location[0] + root.width, location[1] + root.height)
         return placePerformance(PaneRect(safe.left, safe.top, safe.right, safe.bottom), controls,
-            board, dp(OverlayLayout.WIDTH), height, dp(8))
+            boardBounds(), width, height, dp(6))
     }
 
     private fun placePanel() {
         val view = panel ?: return
-        val params = panelParams ?: return
-        val target = panelLocation(view.height.takeIf { it > 0 } ?: dp(128))
+        val position = panelParams ?: return
+        val target = panelLocation(position.width, position.height)
         if (target == null) {
             closePanel()
+            showPerformance()
             return
         }
-        if (params.x != target.left || params.y != target.top) {
-            params.x = target.left
-            params.y = target.top
+        if (position.x != target.left || position.y != target.top) {
+            position.x = target.left
+            position.y = target.top
             layoutPending = true
             panelMeasured = false
-            windows.updateViewLayout(view, params)
+            windows.updateViewLayout(view, position)
         }
     }
 
     private fun showPerformance() {
         if (panel != null) { closePanel(); return }
-        val place = panelLocation(dp(128)) ?: run { openApp(true); return }
-        val view = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glass(15)
-            setPadding(dp(8), dp(6), dp(8), dp(2))
-        }
-        val stats = android.widget.TextView(service).apply {
-            maxLines = 4
-            ellipsize = TextUtils.TruncateAt.END
-            textSize = 12f
-            setTextColor(Color.WHITE)
-        }
-        panelLabel = stats
-        view.addView(stats, LinearLayout.LayoutParams(-1, -2))
-        val engine = icon(R.drawable.ic_overlay_speed, "Open Engine") { openApp(true) }
-        val exit = icon(R.drawable.ic_overlay_exit, "Stop sharing and exit PlyNova") { PilotRuntime.exit(service) }
-        view.addView(panelRow(engine, exit))
-        val layout = WindowManager.LayoutParams(dp(OverlayLayout.WIDTH), WindowManager.LayoutParams.WRAP_CONTENT,
-            params.type, params.flags, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.TOP or Gravity.LEFT
-            x = place.left
-            y = place.top
-        }
-        layoutPending = true
+        val width = dp(228)
+        val regularHeight = dp(208)
+        val compactHeight = dp(118)
+        val full = panelLocation(width, regularHeight)
+        val compact = full ?: panelLocation(width, compactHeight)
+        val presentation = OverlayIntelligence(service, full == null, ::closePanel, ::toggle)
+        val view = presentation.view.apply { background = glass(14) }
+        intelligence = presentation
         panel = view
-        panelParams = layout
+        layoutPending = true
         panelMeasured = false
-        updateStats()
-        windows.addView(view, layout)
-        view.viewTreeObserver.addOnPreDrawListener {
-            panelMeasured = true
-            publishBounds()
-            true
+        if (compact == null) {
+            inlinePanel = true
+            root.addView(view, LinearLayout.LayoutParams(-1, dp(104)))
+        } else {
+            val layout = WindowManager.LayoutParams(width, if (full == null) compactHeight else regularHeight,
+                params.type, params.flags, PixelFormat.TRANSLUCENT).apply {
+                gravity = Gravity.TOP or Gravity.LEFT
+                x = compact.left
+                y = compact.top
+            }
+            panelParams = layout
+            windows.addView(view, layout)
+            view.viewTreeObserver.addOnPreDrawListener {
+                panelMeasured = true
+                publishBounds()
+                true
+            }
         }
+        presentation.update(state)
+        expand?.contentDescription = "Collapse PlyNova Intelligence"
         animateRotation(expand, 180f)
-    }
-
-    private fun updateStats() {
-        val search = state.optJSONObject("search")
-        val analysis = state.optJSONObject("analysis")
-        val metrics = analysis?.optJSONObject("metrics")
-        val cloud = state.optJSONObject("tablebase")
-        val profile = search?.optString("profile")?.replaceFirstChar { it.uppercase() } ?: "Blitz"
-        val side = when (state.optString("color")) { "w" -> "W"; "b" -> "B"; else -> "?" }
-        val searchLine = if (metrics == null || metrics.optString("reason").isEmpty()) "No completed search"
-            else "Depth ${analysis?.optInt("depth")} · ${metrics.optLong("elapsed_ms")} ms"
-        val nps = metrics?.takeUnless { it.isNull("nps") }?.optLong("nps")
-        val eval = analysis?.optJSONObject("score")?.let {
-            if (it.optString("kind") == "mate") "M${it.optInt("value")}"
-            else String.format(java.util.Locale.ROOT, "%+.2f", it.optInt("value") / 100.0)
-        }
-        val endgames = when (cloud?.optString("status")) {
-            "verified" -> "Syzygy ${cloud.optJSONObject("result")?.optString("category").orEmpty()}"
-            "cached" -> "Cached Syzygy"
-            "pending" -> "Checking Syzygy"
-            "unavailable" -> "Local (cloud offline)"
-            else -> "Local engine"
-        }
-        val recognition = when {
-            state.optBoolean("new_game_hint") -> "New game?"
-            state.optBoolean("ponder_active") -> "Pondering"
-            state.optInt("missed_scans") > 0 -> "Board missing"
-            state.optBoolean("turn_confirmed") -> "Board ready"
-            else -> "Board unconfirmed"
-        }
-        panelLabel?.text = listOfNotNull(
-            "$profile · $side", searchLine,
-            listOfNotNull(eval, nps?.let { "${it / 1000}k N/s" }).joinToString(" · ").takeIf { it.isNotBlank() },
-            "$recognition · $endgames"
-        ).joinToString("\n")
+        feedback(view, 180)
     }
 
     private fun closePanel() {
         val view = panel ?: return
         layoutPending = true
         panel = null
-        panelLabel = null
+        intelligence = null
         panelParams = null
         panelMeasured = false
-        windows.removeViewImmediate(view)
+        if (inlinePanel) root.removeView(view) else windows.removeViewImmediate(view)
+        inlinePanel = false
+        expand?.contentDescription = "Expand PlyNova Intelligence"
         animateRotation(expand, 0f)
-        publishBounds()
+        root.post { publishBounds() }
     }
 
     fun inputReady() = !closed && root.isShown && !layoutPending && !dragging && epoch != 0L && epoch == PilotRuntime.captureEpoch
@@ -306,7 +270,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
                         dragging=true
                         handler.removeCallbacks(hold)
                         target.isPressed = false
-                        command("stop")
+                        if (state.optBoolean("busy")) command("stop")
                     }
                     if (dragging) {
                         val safe=usable()
@@ -343,7 +307,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         val surface = GradientDrawable(GradientDrawable.Orientation.TL_BR,
             if (state.optBoolean("overlay_contrast"))
                 intArrayOf(0xFF282137.toInt(), 0xFF12111A.toInt())
-            else intArrayOf(0xF5332948.toInt(), 0xF2181523.toInt())).apply {
+            else intArrayOf(0xF5262335.toInt(), 0xF212121C.toInt())).apply {
             cornerRadius = corner
         }
         val reflection = GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -354,8 +318,8 @@ class PhoneOverlay(private val service: AccessibilityService) {
         return LayerDrawable(arrayOf(surface, reflection))
     }
 
-    private fun ripple(normal: Int, active: Int = normal, radius: Int = 11): RippleDrawable {
-        val inset = dp(2)
+    private fun ripple(normal: Int, active: Int = normal, radius: Int = 16): RippleDrawable {
+        val inset = if (radius == 24) dp(2) else (dp(OverlayLayout.TOUCH) - dp(OverlayLayout.CAPSULE)) / 2
         fun tile(color: Int) = InsetDrawable(fill(color, radius), inset)
         val tiles = StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled), tile(0xFF292D38.toInt()))
@@ -371,7 +335,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
             contentDescription = description
             tooltipTextCompat(description)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(13), dp(13), dp(13), dp(13))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
             imageTintList = iconTint
             stateListAnimator = null
             background = ripple(TILE)
@@ -402,13 +366,11 @@ class PhoneOverlay(private val service: AccessibilityService) {
 
     private fun command(name: String, values: JSONObject = JSONObject()): Boolean {
         return try {
-            val next = PilotRuntime.command(name, values).getJSONObject("state")
-            commandError = null
+            val next = PilotRuntime.action(name, values).getJSONObject("state")
             update(next)
             true
         } catch (error: Exception) {
-            commandError = error.message ?: "Command failed"
-            update(state)
+            android.widget.Toast.makeText(service, error.message ?: "Command failed", android.widget.Toast.LENGTH_SHORT).show()
             false
         }
     }
@@ -420,20 +382,9 @@ class PhoneOverlay(private val service: AccessibilityService) {
         preferences.edit().putBoolean("expanded", expanded).apply()
         layoutPending = true
         render()
-        params.width = dp(if (expanded) OverlayLayout.WIDTH else OverlayLayout.TOUCH)
+        params.width = if (expanded) OverlayLayout.widthPx(dp(OverlayLayout.TOUCH)) else dp(OverlayLayout.TOUCH)
         windows.updateViewLayout(root, params)
         root.post { dock() }
-    }
-
-    private fun openApp(engine: Boolean = false) {
-        try {
-            if (engine) PilotRuntime.enginePanelRequest++
-            service.startActivity(Intent(service, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        } catch (error: Exception) {
-            commandError = "Cannot open dashboard: ${error.message}"
-            update(state)
-        }
     }
 
     private fun render() {
@@ -446,6 +397,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         play = null
         auto = null
         lastControls = null
+        strip = null
         root.background = glass(if (expanded) 15 else 24)
         if (!expanded) renderBubble() else renderPanel()
         update(state)
@@ -454,7 +406,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
 
     private fun renderBubble() {
         root.setPadding(0, 0, 0, 0)
-        val control = icon(R.drawable.ic_overlay_stop, "Expand PlyNova controls") {}.apply {
+        val control = icon(R.drawable.pn_stop, "Expand PlyNova controls") {}.apply {
             setPadding(dp(6), dp(6), dp(6), dp(6))
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = ripple(TILE, ACTIVE, 24)
@@ -465,65 +417,81 @@ class PhoneOverlay(private val service: AccessibilityService) {
     }
 
     private fun panelRow(vararg controls: View): LinearLayout = LinearLayout(service).apply {
+        gravity = Gravity.CENTER
         isBaselineAligned = false
-        for (control in controls) {
-            addView(control, LinearLayout.LayoutParams(0, dp(OverlayLayout.TOUCH), 1f))
-        }
+        for (control in controls) addView(control, LinearLayout.LayoutParams(dp(OverlayLayout.TOUCH), dp(OverlayLayout.TOUCH)))
     }
 
     private fun renderPanel() {
-        root.setPadding(dp(OverlayLayout.SIDE_PADDING), dp(OverlayLayout.VERTICAL_PADDING), dp(OverlayLayout.SIDE_PADDING), dp(OverlayLayout.VERTICAL_PADDING))
+        root.setPadding(0, 0, 0, 0)
         side = label().apply {
             isSingleLine = true
-            compoundDrawablePadding = dp(2)
+            compoundDrawablePadding = dp(1)
             setOnClickListener { switchSide() }
         }
-        reset = icon(R.drawable.ic_overlay_reset, "New game") {
-            if (command("new_game")) {
-                reset?.let { button ->
-                    if (animated()) ObjectAnimator.ofFloat(button, View.ROTATION, 0f, -55f, 0f).apply {
-                        duration = 265
-                        interpolator = OvershootInterpolator(1.4f)
-                    }.start()
+        reset = icon(R.drawable.pn_reset, "Reset game") {
+            when {
+                state.optBoolean("new_game_hint") -> command("confirm_restart")
+                needsRecovery() -> command("scan_board")
+                else -> command("new_game")
+            }
+            reset?.let { button ->
+                if (animated()) button.animate().cancel()
+                if (animated()) {
+                    button.rotation = -50f
+                    button.animate().rotation(0f).setDuration(240)
+                        .setInterpolator(OvershootInterpolator(1.3f)).start()
                 }
             }
+        }.apply {
+            setOnLongClickListener {
+                if (state.optBoolean("new_game_hint")) command("dismiss_restart")
+                else command("new_game")
+                true
+            }
         }
-        val minimise = icon(R.drawable.ic_overlay_minimise, "Minimise floating controls") {}
-        draggable(minimise) { toggle() }
-        minimise.setOnLongClickListener { showPerformance(); true }
-        val top = panelRow(checkNotNull(side), checkNotNull(reset), minimise)
-        play = icon(R.drawable.ic_overlay_play, "Play next move") {
-            if (state.optBoolean("busy") || state.optBoolean("auto_mode")) command("stop")
+        val chevron = icon(R.drawable.pn_chevron, "Expand PlyNova Intelligence") {}
+        draggable(chevron) { showPerformance() }
+        expand = chevron
+        play = icon(R.drawable.pn_play, "Play next move") {
+            if (operationActive()) command("stop")
             else if (inputReady()) command("play")
         }
-        auto = icon(R.drawable.ic_overlay_auto, "Enable automatic moves") {
-            if (state.optBoolean("busy") || state.optBoolean("auto_mode")) command("stop")
+        auto = icon(R.drawable.pn_nova, "Enable automatic moves") {
+            if (operationActive()) command("stop")
             else if (inputReady() && command("set_auto", JSONObject().put("enabled", true))) {
                 auto?.let { view ->
                     if (animated()) {
-                        view.setImageResource(R.drawable.ic_overlay_auto_sparkle)
-                        ObjectAnimator.ofPropertyValuesHolder(view,
-                            PropertyValuesHolder.ofFloat(View.ROTATION, 0f, 22f, 0f),
-                            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.2f, 1f),
-                            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.2f, 1f)).apply {
-                            duration = 240
-                            addListener(object : AnimatorListenerAdapter() {
-                                override fun onAnimationEnd(animation: Animator) {
-                                    view.setImageResource(R.drawable.ic_overlay_auto)
-                                }
-                            })
+                        view.animate().cancel()
+                        view.setImageResource(R.drawable.pn_spark)
+                        view.rotation = -24f
+                        view.animate().rotation(0f).setDuration(210).withEndAction {
+                            view.setImageResource(R.drawable.pn_nova)
                         }.start()
                     }
                 }
             }
         }.apply { background = ripple(TILE, ACTIVE) }
-        expand = icon(R.drawable.ic_overlay_expand, "Show performance and exit options") { showPerformance() }
-        val bottom = panelRow(checkNotNull(play), checkNotNull(auto), checkNotNull(expand))
-        root.addView(top)
-        root.addView(bottom, LinearLayout.LayoutParams(-1, dp(OverlayLayout.TOUCH)).apply {
-            topMargin = dp(OverlayLayout.ROW_GAP)
-        })
+        root.addView(panelRow(checkNotNull(side), checkNotNull(reset), chevron))
+        root.addView(panelRow(checkNotNull(play), checkNotNull(auto)))
+        strip = TextView(service).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            textSize = 10f
+            minHeight = dp(OverlayLayout.STATUS)
+            setOnLongClickListener { toggle(); true }
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            setTextColor(0xFFDFD9EE.toInt())
+            setPadding(dp(2), 0, dp(2), 0)
+        }.also { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
     }
+
+    private fun operationActive() = state.optBoolean("auto_mode") ||
+        state.optString("status") == "Stopping..." || state.optString("operation") in setOf("play", "auto", "scan")
+
+    private fun needsRecovery() = !state.optBoolean("turn_confirmed") ||
+        state.optInt("missed_scans") > 0 || state.optBoolean("recognition_paused")
 
     private fun label() = Button(service).apply {
         isAllCaps = false
@@ -534,7 +502,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         minimumHeight = 0
         gravity = Gravity.CENTER
         stateListAnimator = null
-        setPadding(dp(4), 0, dp(4), 0)
+        setPadding(dp(2), 0, dp(2), 0)
         setTypeface(null, Typeface.BOLD)
     }
 
@@ -552,8 +520,6 @@ class PhoneOverlay(private val service: AccessibilityService) {
         val sharingReady: Boolean,
         val status: String,
         val result: String,
-        val error: String?,
-        val depth: Int,
     )
 
     fun update(snapshot: JSONObject) {
@@ -565,20 +531,32 @@ class PhoneOverlay(private val service: AccessibilityService) {
             panel?.background = glass(15)
         }
         val color = snapshot.optString("color")
-        val busy = snapshot.optBoolean("busy")
+        val busy = operationActive()
         val automatic = snapshot.optBoolean("auto_mode")
         val result = snapshot.optString("game_result", "").takeUnless { it == "null" }.orEmpty()
         val sharingReady = snapshot.optBoolean("automation_ready")
-        val canPlay = !busy && result.isEmpty() && (color == "w" || color == "b") &&
-            snapshot.optBoolean("engine_ready") && sharingReady && snapshot.optBoolean("turn_confirmed") && !automatic
+        val canPlay = !busy && snapshot.optBoolean("auto_available")
         val current = Controls(color, busy, automatic, canPlay,
-            automatic || canPlay && snapshot.optBoolean("auto_available"), sharingReady,
-            snapshot.optString("status"), result,
-            commandError ?: if (snapshot.isNull("error")) null else snapshot.optString("error"),
-            snapshot.optInt("depth", 10))
+            automatic || canPlay, sharingReady, snapshot.optString("status"), result)
         val previous = lastControls
-        updateStats()
-        if (current == previous) return
+        intelligence?.update(state)
+        val last = OverlayIntelligence.moves(state).lastOrNull()
+        val message = when {
+            snapshot.optBoolean("new_game_hint") -> "New game? · Confirm"
+            snapshot.optBoolean("ponder_active") -> "Pondering"
+            snapshot.optString("status") == "Stopping..." -> "Stopping"
+            snapshot.optJSONObject("search_identity")?.optBoolean("live") == true -> "Thinking"
+            snapshot.optString("operation") in setOf("scan", "recognition_auto") -> "Scanning"
+            snapshot.optString("status").startsWith("Waiting") && busy -> "Waiting for opponent"
+            snapshot.optInt("missed_scans") > 0 -> "Board unconfirmed · Rescan"
+            needsRecovery() -> "Rescan"
+            else -> statusText(current)
+        }
+        strip?.let { label ->
+            val line = listOfNotNull(last, message).joinToString(" · ")
+            if (label.text != line) label.text = line
+        }
+
         if (current.color != previous?.color) {
             if (previous == null || !animated()) updateSide(current.color)
             else flipSide(current.color)
@@ -593,24 +571,22 @@ class PhoneOverlay(private val service: AccessibilityService) {
         side?.isEnabled = !busy
         reset?.apply {
             isEnabled = !busy
-            val problem = current.error != null
-            if (previous == null || current.error != previous.error || current.result != previous.result) {
-                setImageResource(when {
-                    problem -> R.drawable.ic_overlay_issue
-                    result.isNotEmpty() -> R.drawable.ic_overlay_finish
-                    else -> R.drawable.ic_overlay_reset
-                })
-                contentDescription = if (problem || result.isNotEmpty()) "${statusText(current)}. New game" else "New game"
-                tooltipTextCompat(contentDescription.toString())
-                imageTintList = if (problem || result.isNotEmpty()) statusTint else iconTint
+            val recovery = needsRecovery() || snapshot.optBoolean("new_game_hint")
+            setImageResource(if (recovery) R.drawable.pn_rescan else R.drawable.pn_reset)
+            contentDescription = when {
+                snapshot.optBoolean("new_game_hint") -> "Confirm new game. Hold to dismiss"
+                recovery -> "Rescan board. Hold to reset game"
+                else -> "Reset game"
             }
+            tooltipTextCompat(contentDescription.toString())
+            imageTintList = if (recovery) statusTint else iconTint
         }
         play?.apply {
             val stopping = busy || automatic
             isEnabled = stopping || current.canPlay
             if (previous == null || stopping != (previous.busy || previous.automatic)) {
-                val nextIcon = if (stopping) R.drawable.ic_overlay_stop else R.drawable.ic_overlay_play
-                val oldIcon = if (stopping) R.drawable.ic_overlay_play else R.drawable.ic_overlay_stop
+                val nextIcon = if (stopping) R.drawable.pn_stop else R.drawable.pn_play
+                val oldIcon = if (stopping) R.drawable.pn_play else R.drawable.pn_stop
                 if (previous == null || !animated()) setImageResource(nextIcon)
                 else {
                     val transition = TransitionDrawable(arrayOf(
@@ -667,10 +643,10 @@ class PhoneOverlay(private val service: AccessibilityService) {
             val border = if (white) 0xFFBBC5D7.toInt() else 0xFF65758E.toInt()
             val tile = fill(surface, 11).apply { setStroke(dp(1), border) }
             background = RippleDrawable(ColorStateList.valueOf(if (white) 0x300A1A34 else 0x36FFFFFF),
-                InsetDrawable(tile, dp(2)), null)
-            val piece = service.getDrawable(R.drawable.ic_overlay_pawn)?.mutate()?.apply {
+                InsetDrawable(tile, dp(7), dp(7), dp(8), dp(8)), null)
+            val piece = service.getDrawable(R.drawable.pn_knight)?.mutate()?.apply {
                 setTint(ink)
-                setBounds(0, 0, dp(16), dp(16))
+                setBounds(0, 0, dp(12), dp(12))
             }
             setCompoundDrawablesRelative(piece, null, null, null)
             setTextColor(ink)
@@ -687,7 +663,6 @@ class PhoneOverlay(private val service: AccessibilityService) {
     }
 
     private fun statusText(controls: Controls) = when {
-        controls.error != null -> "Open details"
         controls.result == "checkmate" -> "Checkmate"
         controls.result == "stalemate" -> "Stalemate"
         controls.result.isNotEmpty() -> "Game over"
@@ -710,7 +685,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     }
 
     private companion object {
-        val TILE = 0xFF3B304E.toInt()
+        val TILE = 0xFF282638.toInt()
         val ACTIVE = 0xFF64489C.toInt()
     }
 }

@@ -1086,6 +1086,14 @@ impl Session {
                         engine.tune(preferences.threads, preferences.hash, &session.cancelled).map_err(|e|e.to_string())?;
                     }
                     engine.initialize(&session.cancelled).map_err(|e|e.to_string())?;
+                    if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("libstockfish_dev")) {
+                        // Stockfish lazily verifies and loads its full network on the first search.
+                        let verified = engine.get_best_move(1, crate::recognition::INITIAL, &session.cancelled, |_, _| {})
+                            .map_err(|e|e.to_string())?;
+                        if verified.best_move.is_none() {
+                            return Err("Development NNUE probe produced no legal move".into());
+                        }
+                    }
                     Ok(engine)
                 };
                 let (engine, used_path, fallback_reason)=match start(&path) {
@@ -1109,13 +1117,13 @@ impl Session {
                     }
                     state.engine_name = engine.identity.clone();
                     state.engine_variant = match used_path.file_name().and_then(|name| name.to_str()) {
-                        Some("libstockfish_dotprod.so") => Some("ARM64 dot product"),
-                        Some("libstockfish.so") => Some("ARM64 baseline"),
+                        Some("libstockfish_dotprod.so" | "libstockfish_dev_dotprod.so") => Some("ARM64 dot product"),
+                        Some("libstockfish.so" | "libstockfish_dev.so") => Some("ARM64 baseline"),
                         _ => None,
                     };
                     state.engine_executable = used_path.file_name().map(|name| name.to_string_lossy().into_owned());
                     state.engine_fallback = fallback_reason.or_else(|| {
-                        (state.engine_variant == Some("ARM64 baseline")).then(|| "Optimized executable was not selected by the Android CPU check".into())
+                        args["engine_selection_note"].as_str().map(str::to_owned)
                     });
                     state.ponder = PonderStatus::default();
                     state.startup_ms = engine.startup_ms;
@@ -1518,7 +1526,12 @@ impl Session {
             engine.mode = preferences.mode;
             if cfg!(target_os = "android") {
                 engine
-                    .tune(preferences.threads, preferences.hash, &session.cancelled)
+                    .tune_analysis(
+                        preferences.threads,
+                        preferences.hash,
+                        preferences.analysis_lines,
+                        &session.cancelled,
+                    )
                     .map_err(|e| e.to_string())?;
             }
             let result =

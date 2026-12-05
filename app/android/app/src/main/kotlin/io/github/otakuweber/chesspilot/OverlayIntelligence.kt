@@ -1,0 +1,145 @@
+package io.github.otakuweber.chesspilot
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.roundToInt
+
+internal class OverlayIntelligence(
+    private val context: Context, private val compact: Boolean, close: () -> Unit, minimise: () -> Unit,
+) {
+    val view = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(px(8), px(3), px(8), px(2))
+    }
+    private var page = 0
+    private var snapshot = JSONObject()
+    private val identity = line(10f, 0xFFC7B6F8.toInt())
+    private val title = line(13f, Color.WHITE).apply {
+        text = "PlyNova Intelligence"
+        setTypeface(null, Typeface.BOLD)
+    }
+    private val details = List(if (compact) 3 else 9) { line(11f, 0xFFE4DFF0.toInt()) }
+
+    init {
+        val toolbar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        title.setOnLongClickListener { minimise(); true }
+        toolbar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        if (compact) {
+            toolbar.addView(action("›", "Next intelligence page") {
+                page = (page + 1) % 3
+                update(snapshot)
+            })
+        }
+        toolbar.addView(action("×", "Close PlyNova Intelligence", close))
+        view.addView(toolbar)
+        view.addView(identity)
+        for (detail in details) view.addView(detail)
+    }
+
+    private fun px(dp: Int) = (context.resources.displayMetrics.density * dp).roundToInt()
+    private fun line(size: Float, ink: Int) = TextView(context).apply {
+        textSize = size
+        setTextColor(ink)
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+        includeFontPadding = false
+        setPadding(0, px(2), 0, 0)
+    }
+
+    private fun action(label: String, description: String, invoke: () -> Unit) = TextView(context).apply {
+        text = label
+        textSize = 22f
+        setTextColor(0xFFD4C3FF.toInt())
+        gravity = Gravity.CENTER
+        contentDescription = description
+        layoutParams = LinearLayout.LayoutParams(px(48), px(48))
+        setOnClickListener { invoke() }
+    }
+
+    fun update(next: JSONObject) {
+        snapshot = next
+        val search = next.optJSONObject("search_identity")
+        val analysis = next.optJSONObject("analysis").takeIf { search != null }
+        val metrics = analysis?.optJSONObject("metrics")
+        val evaluation = analysis?.optJSONObject("score")?.let {
+            if (it.optString("kind") == "mate") "M" + it.optInt("value")
+            else String.format(Locale.ROOT, "%+.2f", it.optInt("value") / 100.0)
+        } ?: "—"
+        val pv = metrics?.optJSONArray("pv")
+        val variation = pv?.let { (0 until minOf(it.length(), 5)).joinToString(" ") { index -> it.optString(index) } }
+        val profile = next.optJSONObject("search")?.field("profile")?.replaceFirstChar { it.uppercase() }
+        val phase = when {
+            next.optBoolean("ponder_active") -> "Pondering"
+            search?.optBoolean("live") == true -> "Live search"
+            search?.field("phase") == "interrupted" -> "Interrupted search"
+            search?.field("phase") == "completed" -> "Last completed search"
+            else -> "Waiting for search"
+        }
+        val engine = next.field("engine_name") ?: "Engine unavailable"
+        identity.setLine(listOfNotNull(engine, profile, phase).joinToString(" · "))
+        val recognition = when {
+            next.optBoolean("new_game_hint") -> "Confirm or dismiss new game"
+            next.optBoolean("recognition_paused") -> "Recognition paused · Rescan"
+            next.optBoolean("turn_confirmed") -> "Board confirmed"
+            else -> next.field("recognition_status") ?: "Board unconfirmed"
+        }
+        val endgame = when (next.optJSONObject("tablebase")?.field("status")) {
+            "verified" -> "Syzygy · advisory"
+            "cached" -> "Syzygy · cached"
+            "pending" -> "Checking Syzygy"
+            "unavailable" -> "Local · Syzygy unavailable"
+            else -> "Local engine"
+        }
+        val predicted = analysis?.field("ponder_move") ?: "—"
+        val recent = moves(next).joinToString(" ").ifBlank { "—" }
+        val elapsed = metrics?.field("elapsed_ms")?.let { "$it ms" } ?: "—"
+        val depth = analysis?.field("depth") ?: "—"
+        val selective = metrics?.field("selective_depth") ?: "—"
+        val nps = metrics?.field("nps") ?: "—"
+        val nodes = metrics?.field("nodes") ?: "—"
+        val reason = metrics?.field("reason") ?: "—"
+        val line = variation?.ifBlank { "—" } ?: "—"
+        val value = listOf(
+            "Eval $evaluation   ·   Depth $depth/$selective",
+            "Time $elapsed   ·   NPS $nps",
+            "Nodes $nodes",
+            "PV $line",
+            "Reply $predicted",
+            "Moves $recent",
+            "Reason $reason",
+            recognition,
+            endgame,
+        )
+        val start = if (compact) page * details.size else 0
+        for ((index, detail) in details.withIndex()) detail.setLine(value[start + index])
+    }
+
+    private fun TextView.setLine(value: String) {
+        if (text != value) {
+            text = value
+            contentDescription = value
+        }
+    }
+
+    companion object {
+        private fun JSONObject.field(name: String): String? =
+            if (isNull(name)) null else optString(name).ifBlank { null }
+
+        fun moves(state: JSONObject): List<String> {
+            val moves = state.optJSONArray("recent_moves") ?: return emptyList()
+            return (0 until moves.length()).mapNotNull { index ->
+                val move = moves.optJSONObject(index) ?: return@mapNotNull null
+                val san = move.field("san") ?: move.field("uci") ?: return@mapNotNull null
+                val number = move.field("number")
+                if (number == null) san else number + if (move.field("side") == "b") "...$san" else ".$san"
+            }
+        }
+    }
+}

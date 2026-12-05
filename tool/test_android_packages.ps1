@@ -59,7 +59,7 @@ foreach ($variant in $expected.Keys) {
         if (Compare-Object ($expected[$variant] | Sort-Object) $abis) { throw "Unexpected APK ABIs: $variant ($abis)" }
         foreach ($abi in $abis) {
             $libraries = @('libflutter.so','libapp.so','libchesspilot_runtime.so','libonnxruntime.so','libstockfish.so')
-            if ($abi -eq 'arm64-v8a') { $libraries += 'libstockfish_dotprod.so' }
+            if ($abi -eq 'arm64-v8a') { $libraries += @('libstockfish_dotprod.so','libstockfish_dev.so','libstockfish_dev_dotprod.so') }
             foreach ($name in $libraries) {
                 $entry = $zip.GetEntry("lib/$abi/$name")
                 if (-not $entry) { throw "Missing $abi/$name in $variant" }
@@ -74,10 +74,14 @@ foreach ($variant in $expected.Keys) {
                 } finally { $stream.Dispose() }
             }
         }
-        foreach ($asset in @{
+        $networkHashes = @{
             'assets/chess_detection.onnx' = $modelHash
             'assets/networks/nn-1a298aa575a0.nnue' = '1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2'
-        }.GetEnumerator()) {
+        }
+        if ($abis -contains 'arm64-v8a') {
+            $networkHashes['assets/networks/nn-cffaa7088d7d.nnue'] = 'cffaa7088d7df0b0399bab6b7cc9116f928262890d32f9d28cdfe8a118709ee4'
+        }
+        foreach ($asset in $networkHashes.GetEnumerator()) {
             $entry = $zip.GetEntry($asset.Key)
             if (-not $entry) { throw "Missing $($asset.Key)" }
             $stream = $entry.Open()

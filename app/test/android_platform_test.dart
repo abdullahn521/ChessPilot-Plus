@@ -34,6 +34,12 @@ void main() {
           });
         }
         if (call.method == 'status') return platform;
+        if (call.method == 'sessionRequest') {
+          final request =
+              jsonDecode(call.arguments as String) as Map<String, dynamic>;
+          if (request['session'] != id) return null;
+          return jsonEncode(client.request(request));
+        }
         return null;
       });
       addTearDown(() {
@@ -81,10 +87,10 @@ void main() {
       await tester.tap(find.text('Overlay animations'));
       await tester.pumpAndSettle();
       expect(first.state!['overlay_animations'], false);
-      await tester.scrollUntilVisible(find.text('Lichess endgame lookup'), 250);
-      await tester.tap(find.text('Lichess endgame lookup'));
+      await tester.scrollUntilVisible(find.text('Cloud intelligence'), 250);
+      await tester.tap(find.text('Cloud intelligence'));
       await tester.pumpAndSettle();
-      expect(find.text('Use Lichess endgame lookup?'), findsOneWidget);
+      expect(find.text('Enable cloud intelligence?'), findsOneWidget);
       expect(first.state!['tablebase']['enabled'], false);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
@@ -148,6 +154,7 @@ void main() {
         containsAllInOrder(['connect', 'enableTouch', 'startCapture']),
       );
       first.configure({'color': 'w'});
+      await tester.pump();
       first.state!.addAll({
         'engine_ready': true,
         'capture_ready': true,

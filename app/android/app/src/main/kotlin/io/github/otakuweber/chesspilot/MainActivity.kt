@@ -88,9 +88,15 @@ class MainActivity : FlutterActivity() {
                         moveTaskToBack(true)
                         result.success(null)
                     }
-                    "scanBoard", "calibrateBoard" -> {
+                    "scanBoard", "calibrateBoard", "confirmTurn", "confirmRestart" -> {
                         val touch = checkNotNull(PilotTouchService.current) { "Enable PlyNova touch control first" }
-                        touch.requestBoardScan(call.method == "calibrateBoard")
+                        val command = when (call.method) {
+                            "calibrateBoard" -> "calibrate_board"
+                            "confirmTurn" -> "confirm_turn"
+                            "confirmRestart" -> "confirm_restart"
+                            else -> "scan_board"
+                        }
+                        touch.requestBoardScan(command)
                         moveTaskToBack(true)
                         result.success(null)
                     }

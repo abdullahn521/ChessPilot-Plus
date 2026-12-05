@@ -22,7 +22,7 @@ class ChessPilotApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: const Color(0xff16131e),
+      scaffoldBackgroundColor: const Color(0xff111019),
       colorScheme: ColorScheme.fromSeed(
         seedColor: const Color(0xffb6a4ff),
         brightness: Brightness.dark,
@@ -32,7 +32,7 @@ class ChessPilotApp extends StatelessWidget {
         color: Color(0xff231f2e),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(8)),
+          borderRadius: BorderRadius.all(Radius.circular(14)),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -915,9 +915,7 @@ class _PilotControlsState extends State<PilotControls> {
     }
     return controller.state == null
         ? Scaffold(
-            body: Center(
-              child: Text(controller.error ?? 'Starting ChessPilot...'),
-            ),
+            body: Center(child: Text(controller.error ?? 'Starting PlyNova…')),
           )
         : CallbackShortcuts(
             bindings: controller.isAndroid
@@ -977,7 +975,7 @@ class _PilotControlsState extends State<PilotControls> {
             child: Focus(
               autofocus: true,
               child: Scaffold(
-                backgroundColor: _compactSetup ? const Color(0xff231f2e) : null,
+                backgroundColor: _compactSetup ? const Color(0xff1d1b28) : null,
                 appBar: controller.isAndroid
                     ? AppBar(
                         automaticallyImplyLeading: false,

@@ -81,6 +81,7 @@ pub struct SearchMetrics {
     pub requested_depth: Option<u32>,
     pub budget_ms: Option<u64>,
     pub principal_variation: Vec<String>,
+    pub alternatives: Vec<serde_json::Value>,
     pub reason: &'static str,
 }
 
@@ -95,7 +96,7 @@ impl SearchMetrics {
             "elapsed_ms": (!self.reason.is_empty() || self.elapsed_ms > 0 || self.engine_time_ms.is_some()).then_some(self.elapsed_ms),
             "requested_depth": self.requested_depth,
             "budget_ms": self.budget_ms,
-            "pv": self.principal_variation,
+            "pv": self.principal_variation, "alternatives":self.alternatives,
             "reason": self.reason,
         })
     }
@@ -209,7 +210,7 @@ pub struct EngineService {
     pub mode: SearchMode,
     pub identity: Option<String>,
     pub startup_ms: Option<u64>,
-    tuning: Option<(u32, u32)>,
+    tuning: Option<(u32, u32, u32)>,
     ponder: Option<Ponder>,
     pub pondering_enabled: bool,
     pub ponder_hits: u32,
@@ -288,8 +289,8 @@ impl EngineService {
         for option in &self.options {
             process.send(option)?;
         }
-        if let Some((threads, hash)) = self.tuning {
-            Self::apply_tuning(&mut process, threads, hash)?;
+        if let Some((threads, hash, lines)) = self.tuning {
+            Self::apply_tuning(&mut process, threads, hash, lines)?;
         }
         process.ready(self.timeouts.handshake, cancelled)?;
         self.startup_ms = Some(milliseconds(started.elapsed()));
@@ -327,11 +328,16 @@ impl EngineService {
             })
             .unwrap_or_else(|| self.last_diagnostics.clone())
     }
-    fn apply_tuning(process: &mut EngineProcess, threads: u32, hash: u32) -> io::Result<()> {
+    fn apply_tuning(
+        process: &mut EngineProcess,
+        threads: u32,
+        hash: u32,
+        lines: u32,
+    ) -> io::Result<()> {
         for (name, value) in [
             ("Threads", threads.to_string()),
             ("Hash", hash.to_string()),
-            ("MultiPV", "1".into()),
+            ("MultiPV", lines.to_string()),
             ("Skill Level", "20".into()),
             ("UCI_LimitStrength", "false".into()),
         ] {
@@ -341,12 +347,23 @@ impl EngineService {
     }
 
     pub fn tune(&mut self, threads: u32, hash: u32, cancelled: &AtomicBool) -> io::Result<()> {
-        if self.tuning == Some((threads, hash)) {
+        self.tune_analysis(threads, hash, 1, cancelled)
+    }
+
+    pub fn tune_analysis(
+        &mut self,
+        threads: u32,
+        hash: u32,
+        lines: u32,
+        cancelled: &AtomicBool,
+    ) -> io::Result<()> {
+        if self.tuning == Some((threads, hash, lines)) {
             return Ok(());
         }
-        self.tuning = Some((threads, hash));
+        self.clear_ponder()?;
+        self.tuning = Some((threads, hash, lines));
         if let Some(process) = &mut self.process {
-            let result = Self::apply_tuning(process, threads, hash)
+            let result = Self::apply_tuning(process, threads, hash, lines)
                 .and_then(|_| process.ready(self.timeouts.handshake, cancelled));
             if result.is_err() {
                 self.cleanup();
@@ -827,9 +844,29 @@ impl EngineProcess {
             };
             let parts: Vec<_> = line.split_whitespace().collect();
             if parts.first() == Some(&"info") {
-                if parts.get(1) == Some(&"string")
-                    || parts.windows(2).any(|p| p[0] == "multipv" && p[1] != "1")
-                {
+                if parts.get(1) == Some(&"string") {
+                    continue;
+                }
+                let variant = field::<usize>(&parts, "multipv").unwrap_or(1);
+                if variant != 1 {
+                    if (2..=3).contains(&variant) {
+                        let mut metrics = SearchMetrics::default();
+                        metrics.update(&parts);
+                        if let Some(depth) = field::<u32>(&parts, "depth")
+                            .filter(|_| !metrics.principal_variation.is_empty())
+                        {
+                            let index = variant - 2;
+                            if analysis.metrics.alternatives.len() <= index {
+                                analysis
+                                    .metrics
+                                    .alternatives
+                                    .resize(index + 1, serde_json::Value::Null);
+                            }
+                            analysis.metrics.alternatives[index] = serde_json::json!({
+                                "index":variant,"depth":depth,"pv":metrics.principal_variation,
+                            });
+                        }
+                    }
                     continue;
                 }
                 stability.observe(&parts);

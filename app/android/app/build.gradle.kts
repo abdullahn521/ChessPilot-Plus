@@ -82,6 +82,9 @@ val nativeRoot = file("../../../native").canonicalFile
 val engineAssets = file("${nativeRoot}/target/android-assets")
 val generatedNative = layout.buildDirectory.dir("generated/nativeLibraries")
 val generatedAssets = layout.buildDirectory.dir("generated/nativeAssets")
+val arm64Engines = listOf("libstockfish_dotprod.so", "libstockfish_dev.so", "libstockfish_dev_dotprod.so")
+val developmentNetwork = "nn-cffaa7088d7d.nnue"
+val hasArm64 = selectedTargets.any { it.abi == "arm64-v8a" }
 val rustBuilds = selectedTargets.map { target ->
     tasks.register<Exec>("buildRust_${target.abi.replace('-', '_')}") {
         workingDir(nativeRoot)
@@ -106,14 +109,14 @@ val packageNative by tasks.registering(Sync::class) {
         from("${nativeRoot}/target/${target.rustTarget}/release/libchesspilot_runtime.so") { into(target.abi) }
         from("$engineAssets/${target.abi}") {
             include("libstockfish.so")
-            if (target.abi == "arm64-v8a") include("libstockfish_dotprod.so")
+            if (target.abi == "arm64-v8a") include(arm64Engines)
             into(target.abi)
         }
     }
     into(generatedNative)
     doFirst {
         selectedTargets.forEach { target ->
-            val names = if (target.abi == "arm64-v8a") listOf("libstockfish.so", "libstockfish_dotprod.so") else listOf("libstockfish.so")
+            val names = listOf("libstockfish.so") + if (target.abi == "arm64-v8a") arm64Engines else emptyList()
             check(names.all { file("$engineAssets/${target.abi}/$it").isFile }) {
                 "Prepare Android Stockfish for ${target.abi} first; see docs/BUILDING.md"
             }
@@ -127,10 +130,12 @@ val packageAssets by tasks.registering(Sync::class) {
     from("../../../native/runtime/third_party/chess-LICENSE.txt") { into("licenses") }
     from("../../../native/runtime/third_party/Pillow-LICENSE.txt") { into("licenses") }
     from("$engineAssets/networks/nn-1a298aa575a0.nnue") { into("networks") }
+    if (hasArm64) from("$engineAssets/networks/$developmentNetwork") { into("networks") }
     into(generatedAssets)
     doFirst {
         check(file("../../../assets/models/chess_detection.onnx").isFile) { "Missing assets/models/chess_detection.onnx" }
         check(file("$engineAssets/networks/nn-1a298aa575a0.nnue").isFile) { "Prepare Android Stockfish network first" }
+        check(!hasArm64 || file("$engineAssets/networks/$developmentNetwork").isFile) { "Prepare the Stockfish development network first" }
     }
     doLast {
         val model = generatedAssets.get().file("chess_detection.onnx").asFile

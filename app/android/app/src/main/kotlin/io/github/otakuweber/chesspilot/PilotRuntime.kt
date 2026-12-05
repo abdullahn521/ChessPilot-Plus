@@ -120,9 +120,21 @@ object PilotRuntime {
                 throw IllegalStateException(platformError, error)
             }
             val native = context.applicationInfo.nativeLibraryDir
-            val features=envelope(JSONObject().put("command", "system")).optJSONArray("cpu_features")
+            val system = envelope(JSONObject().put("command", "system"))
+            val features = system.optJSONArray("cpu_features")
             val dotprod=features!=null && (0 until features.length()).any { features.optString(it)=="dotprod" }
-            val engine=if(dotprod) "libstockfish_dotprod.so" else "libstockfish.so"
+            val development = if (dotprod) "libstockfish_dev_dotprod.so" else "libstockfish_dev.so"
+            val developmentReady = File(native, development).isFile && runCatching {
+                val network = "nn-cffaa7088d7d.nnue"
+                installPackagedAsset(File(directory, network), "cffaa7088d7df0b0399bab6b7cc9116f928262890d32f9d28cdfe8a118709ee4") {
+                    context.assets.open("networks/$network")
+                }
+            }.onFailure { android.util.Log.w("PlyNova", "Stockfish development network could not be loaded", it) }.isSuccess
+            val engine = when {
+                developmentReady -> development
+                dotprod && File(native, "libstockfish_dotprod.so").isFile -> "libstockfish_dotprod.so"
+                else -> "libstockfish.so"
+            }
             val config = File(context.filesDir, "engine_config.txt")
             if (!config.exists()) config.writeText(
                 "# ChessPilot Engine Configuration\nsetoption name Hash value 128\nsetoption name Threads value 2\n"
@@ -130,6 +142,7 @@ object PilotRuntime {
             initialization = JSONObject()
                 .put("engine_path", "$native/$engine")
                 .put("fallback_engine_path", "$native/libstockfish.so")
+                .put("engine_selection_note", if (!developmentReady) "Development executable or verified network unavailable" else null)
                 .put("engine_working_directory",directory.absolutePath)
                 .put("model_path", model.absolutePath)
                 .put("runtime_path", "$native/libonnxruntime.so")

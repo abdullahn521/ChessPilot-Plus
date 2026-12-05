@@ -8,6 +8,7 @@ pub struct EnginePreferences {
     pub threads: u32,
     pub hash: u32,
     pub ponder: bool,
+    pub analysis_lines: u32,
 }
 
 impl Default for EnginePreferences {
@@ -22,6 +23,7 @@ impl Default for EnginePreferences {
             threads: 2,
             hash: 128,
             ponder: false,
+            analysis_lines: 1,
         }
     }
 }
@@ -60,6 +62,9 @@ impl EnginePreferences {
         if value.get("hash_mb").is_some() {
             next.hash = number(value, "hash_mb", 64, 512)?;
         }
+        if value.get("analysis_lines").is_some() {
+            next.analysis_lines = number(value, "analysis_lines", 1, 3)?;
+        }
         if let Some(ponder) = value.get("ponder") {
             next.ponder = ponder.as_bool().ok_or("Expected ponder boolean")?;
         }
@@ -84,7 +89,7 @@ impl EnginePreferences {
         };
         json!({"profile": self.profile, "search_mode": mode, "minimum_ms": min,
             "maximum_ms": max, "time_ms": max, "threads": self.threads, "hash_mb": self.hash,
-            "ponder": self.ponder})
+            "ponder": self.ponder, "analysis_lines":self.analysis_lines})
     }
 }
 
