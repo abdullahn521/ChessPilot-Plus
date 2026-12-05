@@ -1,6 +1,13 @@
 name: PlyNova Android visual verification
 
 on:
+  push:
+    branches: [plynova-v2-overlay-fix]
+    paths:
+      - 'app/android/app/src/androidTest/**'
+      - 'app/android/app/src/main/kotlin/**'
+      - 'app/lib/**'
+      - '.github/workflows/plynova-android-visual.yml'
   workflow_dispatch:
 
 permissions:
