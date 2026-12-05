@@ -9,5 +9,6 @@ class AndroidPlatform {
   Future<Map<String, dynamic>> status() async => Map<String, dynamic>.from(
     (await channel.invokeMapMethod<String, dynamic>('status'))!,
   );
-  Future<void> action(String name) => channel.invokeMethod<void>(name);
+  Future<void> action(String name, [Object? arguments]) =>
+      channel.invokeMethod<void>(name, arguments);
 }

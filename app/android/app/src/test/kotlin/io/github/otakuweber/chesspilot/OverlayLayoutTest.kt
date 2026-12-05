@@ -1,10 +1,15 @@
 package io.github.otakuweber.chesspilot
 
 import kotlin.math.roundToInt
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OverlayLayoutTest {
+    @Test fun missingBoardScansBackOffWithABoundedInterval() {
+        assertEquals(listOf(3000L, 3000L, 6000L, 12000L, 24000L, 24000L, null, null),
+            listOf(-1, 0, 1, 2, 3, 5, 6, 200).map(::recognitionDelay))
+    }
     @Test fun threeIndependentTargetsFitAtCommonDisplayDensities() {
         for (density in listOf(.75f, 1f, 1.25f, 1.5f, 2f, 2.625f, 2.75f, 3f, 3.5f, 4f)) {
             fun px(dp: Int) = (dp * density).roundToInt()

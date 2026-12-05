@@ -148,6 +148,9 @@ impl Analyzer for EngineService {
     }
 }
 pub trait History: Analyzer {
+    fn ponder_status(&self) -> crate::engine::PonderStatus {
+        crate::engine::PonderStatus::default()
+    }
     fn begin_ponder(
         &mut self,
         _before: &str,
@@ -162,6 +165,9 @@ pub trait History: Analyzer {
     fn has_legal_moves(&mut self, fen: &str, cancelled: &AtomicBool) -> Result<bool, String>;
 }
 impl History for EngineService {
+    fn ponder_status(&self) -> crate::engine::PonderStatus {
+        EngineService::ponder_status(self)
+    }
     fn begin_ponder(
         &mut self,
         before: &str,
@@ -230,6 +236,7 @@ impl From<InputError> for PlayError {
     }
 }
 pub enum Progress {
+    Ponder(crate::engine::PonderStatus),
     Status(&'static str),
     Analysis(u32, Option<Score>),
     Candidate(Analysis),
@@ -738,6 +745,7 @@ pub fn play_position(
                 position: Some(known.clone()),
             },
             cancelled,
+            &mut progress,
         )?;
         check(cancelled)?;
         progress(Progress::Observed(position.clone()));
@@ -933,15 +941,22 @@ fn wait_for_reply(
     engine: &mut impl History,
     request: &AutoRequest<'_>,
     cancelled: &AtomicBool,
+    progress: &mut impl FnMut(Progress),
 ) -> Result<KnownPosition, PlayError> {
     let known = request
         .position
         .as_ref()
         .ok_or(PlayError::HistoryMismatch)?;
     let mut failures = 0;
+    let mut ponder = engine.ponder_status();
     loop {
         check(cancelled)?;
         engine.poll_ponder().map_err(PlayError::Engine)?;
+        let next_ponder = engine.ponder_status();
+        if next_ponder != ponder {
+            progress(Progress::Ponder(next_ponder));
+            ponder = next_ponder;
+        }
         let observation = (|| {
             let current = observe(source, input, request.color, cancelled)?;
             validate_known(known, &current)?;
@@ -1031,10 +1046,13 @@ pub fn auto_play(
                     engine
                         .begin_ponder(&position.fen, &move_hint, cancelled)
                         .map_err(PlayError::Engine)?;
+                    progress(Progress::Ponder(engine.ponder_status()));
                 }
                 progress(Progress::Status("Waiting for opponent..."));
-                let reply = wait_for_reply(source, input, engine, &request, cancelled)?;
+                let reply =
+                    wait_for_reply(source, input, engine, &request, cancelled, &mut progress)?;
                 check(cancelled)?;
+                progress(Progress::Ponder(engine.ponder_status()));
                 progress(Progress::Observed(reply.clone()));
                 request.position = Some(reply);
             }
@@ -1053,6 +1071,7 @@ pub fn auto_play(
         )?;
         let position = outcome.position();
         prediction = outcome.analysis.ponder_move.clone();
+        progress(Progress::Ponder(engine.ponder_status()));
         progress(Progress::Played(outcome));
         let Some(position) = position else {
             progress(Progress::Terminal);

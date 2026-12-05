@@ -9,6 +9,37 @@ use std::{
 };
 
 #[test]
+#[ignore = "Requires CHESSPILOT_STOCKFISH to measure the real benchmark workflow"]
+fn real_stockfish_thread_sweep_keeps_the_selected_configuration() {
+    let engine = std::env::var("CHESSPILOT_STOCKFISH").unwrap();
+    let id = request(json!({"command":"open"})).unwrap()["session"]
+        .as_u64()
+        .unwrap();
+    request(json!({"command":"configure","session":id,"threads":2,"hash_mb":64})).unwrap();
+    request(json!({"command":"initialize_engine","session":id,"engine_path":engine})).unwrap();
+    let ready = wait_idle(id);
+    assert_eq!(ready["engine_ready"], true, "{ready}");
+    request(json!({"command":"benchmark_engine","session":id,"compare_threads":true})).unwrap();
+    let done = wait_idle(id);
+    assert!(done["error"].is_null(), "{done}");
+    assert_eq!(done["search"]["threads"], 2);
+    assert_eq!(done["search"]["hash_mb"], 64);
+    let samples = done["benchmark"].as_array().unwrap();
+    assert_eq!(samples.len(), 15);
+    for (group, threads) in samples.chunks(3).zip([1, 2, 4, 6, 8]) {
+        assert!(group.iter().all(|sample| sample["threads"] == threads
+            && sample["hash_mb"] == 64
+            && (sample["elapsed_ms"].as_u64().is_some_and(|ms| ms <= 250)
+                || sample["status"] == "deadline")));
+    }
+    assert!(samples
+        .iter()
+        .any(|sample| sample["elapsed_ms"].is_number()));
+    println!("Measured Linux-host thread sweep: {}", done["benchmark"]);
+    request(json!({"command":"close","session":id})).unwrap();
+}
+
+#[test]
 fn new_game_keeps_the_session_and_rejects_invalid_side_transactionally() {
     let opened = request(json!({"command":"open"})).unwrap();
     let id = opened["session"].as_u64().unwrap();

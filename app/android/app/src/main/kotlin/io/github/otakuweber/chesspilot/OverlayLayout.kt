@@ -8,6 +8,9 @@ internal object OverlayLayout {
     const val ROW_GAP = 2
 }
 
+internal fun recognitionDelay(missed: Int): Long? =
+    if (missed >= 6) null else 3_000L shl missed.coerceIn(0, 3)
+
 internal data class PaneRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     fun contains(other: PaneRect) = left <= other.left && top <= other.top &&
         right >= other.right && bottom >= other.bottom

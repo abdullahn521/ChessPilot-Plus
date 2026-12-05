@@ -92,7 +92,7 @@ impl SearchMetrics {
             "nps": self.nps,
             "tablebase_hits": self.tablebase_hits,
             "engine_time_ms": self.engine_time_ms,
-            "elapsed_ms": self.elapsed_ms,
+            "elapsed_ms": (!self.reason.is_empty()).then_some(self.elapsed_ms),
             "requested_depth": self.requested_depth,
             "budget_ms": self.budget_ms,
             "pv": self.principal_variation,
@@ -215,6 +215,12 @@ pub struct EngineService {
     pub ponder_hits: u32,
     pub ponder_misses: u32,
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct PonderStatus {
+    pub hits: u32,
+    pub misses: u32,
+    pub active: bool,
+}
 struct Ponder {
     before: String,
     expected: String,
@@ -222,6 +228,14 @@ struct Ponder {
 }
 
 impl EngineService {
+    pub fn ponder_status(&self) -> PonderStatus {
+        PonderStatus {
+            hits: self.ponder_hits,
+            misses: self.ponder_misses,
+            active: self.ponder.is_some(),
+        }
+    }
+
     pub fn new(command: Command, options: Vec<String>, timeouts: Timeouts) -> io::Result<Self> {
         // Also validate programmatically supplied options at the protocol boundary.
         for option in &options {
@@ -340,6 +354,19 @@ impl EngineService {
             result?;
         }
         Ok(())
+    }
+
+    pub fn clear_hash(&mut self, cancelled: &AtomicBool) -> io::Result<()> {
+        self.clear_ponder()?;
+        self.initialize(cancelled)?;
+        let process = self.process.as_mut().expect("Initialized above");
+        let result = process
+            .send("setoption name Clear Hash")
+            .and_then(|_| process.ready(self.timeouts.handshake, cancelled));
+        if result.is_err() {
+            self.cleanup();
+        }
+        result
     }
 
     pub fn begin_ponder(

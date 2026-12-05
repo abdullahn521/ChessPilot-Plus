@@ -122,6 +122,71 @@ fn adaptive_early_stop_requires_agreement_between_completed_iterations() {
 }
 
 #[test]
+#[ignore = "Requires CHESSPILOT_STOCKFISH to exercise actual Stockfish UCI pondering"]
+fn real_stockfish_ponder_hit_miss_stop_and_reuse() {
+    let path = std::env::var_os("CHESSPILOT_STOCKFISH").expect("Set CHESSPILOT_STOCKFISH");
+    let mut engine = EngineService::new(
+        Command::new(path),
+        vec![
+            "setoption name Hash value 16".into(),
+            "setoption name Threads value 1".into(),
+        ],
+        Timeouts::default(),
+    )
+    .unwrap();
+    engine.mode = SearchMode::Adaptive {
+        minimum_ms: 50,
+        maximum_ms: 300,
+    };
+    engine.pondering_enabled = true;
+    let cancelled = AtomicBool::new(false);
+
+    engine.begin_ponder(START, "e2e4", &cancelled).unwrap();
+    assert!(engine.ponder_status().active);
+    let pid = engine.process_id();
+    let actual = engine
+        .reconcile_reply(START, AFTER, &cancelled)
+        .unwrap()
+        .unwrap();
+    let hit = engine
+        .get_best_move(10, &actual, &cancelled, |_, _| {})
+        .unwrap();
+    assert!(hit.best_move.is_some());
+    assert!(hit.metrics.elapsed_ms <= 300);
+    assert_eq!(engine.ponder_hits, 1);
+    assert!(!engine.ponder_status().active);
+    assert_eq!(engine.process_id(), pid);
+
+    engine.begin_ponder(START, "e2e4", &cancelled).unwrap();
+    let different = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1";
+    assert!(engine
+        .reconcile_reply(START, different, &cancelled)
+        .unwrap()
+        .is_some());
+    assert_eq!(engine.ponder_misses, 1);
+    assert_eq!(engine.process_id(), pid);
+
+    engine.begin_ponder(START, "e2e4", &cancelled).unwrap();
+    cancelled.store(true, Ordering::Release);
+    assert_eq!(
+        engine
+            .get_best_move(10, AFTER, &cancelled, |_, _| {})
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Interrupted
+    );
+    engine.clear_ponder().unwrap();
+    assert!(!engine.ponder_status().active);
+    cancelled.store(false, Ordering::Release);
+    engine.mode = SearchMode::Time(150);
+    let timed = engine
+        .get_best_move(10, START, &cancelled, |_, _| {})
+        .unwrap();
+    assert!(timed.best_move.is_some() && timed.metrics.elapsed_ms <= 150);
+    assert_eq!(engine.process_id(), pid);
+}
+
+#[test]
 fn file_logging_does_not_block_a_flooded_stderr_pipe() {
     let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../target/engine-log-test-{}", std::process::id()));

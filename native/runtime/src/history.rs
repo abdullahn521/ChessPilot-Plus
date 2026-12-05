@@ -26,6 +26,10 @@ struct Game {
     side: Option<String>,
     plies: Vec<Value>,
     complete: bool,
+    ponder_hits: u32,
+    ponder_misses: u32,
+    cloud_results: u32,
+    rule50_known: bool,
 }
 
 impl History {
@@ -64,6 +68,10 @@ impl History {
             side,
             plies: vec![],
             complete: fen == recognition::INITIAL,
+            ponder_hits: 0,
+            ponder_misses: 0,
+            cloud_results: 0,
+            rule50_known: fen == recognition::INITIAL,
         });
     }
 
@@ -95,13 +103,30 @@ impl History {
             game.complete = false;
             return; // Keep a contiguous legal PGN prefix when a move is missing.
         }
+        let white_to_move = from.split_ascii_whitespace().nth(1) == Some("w");
+        game.rule50_known |= after.split_ascii_whitespace().nth(4) == Some("0");
         game.plies.push(json!({
             "uci":uci, "san":san, "fen":after, "evaluation_cp":analysis.and_then(|a|match a.score {
-                Some(crate::engine::Score::Centipawns(cp)) => Some(cp),
+                Some(crate::engine::Score::Centipawns(cp)) => Some(if white_to_move { cp } else { cp.saturating_neg() }),
                 _ => None,
             }), "depth":analysis.map(|a|a.depth),
             "search_ms":analysis.map(|a|a.metrics.elapsed_ms),
+            "tablebase_hits":analysis.and_then(|a|a.metrics.tablebase_hits),
+            "rule50_known":game.rule50_known,
         }));
+    }
+
+    pub fn record_ponder(&mut self, hits: u32, misses: u32) {
+        if let Some(game) = self.current.as_mut() {
+            game.ponder_hits = game.ponder_hits.saturating_add(hits);
+            game.ponder_misses = game.ponder_misses.saturating_add(misses);
+        }
+    }
+
+    pub fn record_cloud_result(&mut self) {
+        if let Some(game) = self.current.as_mut() {
+            game.cloud_results = game.cloud_results.saturating_add(1);
+        }
     }
 
     pub fn finish(&mut self, result: Option<&str>) {
@@ -132,11 +157,19 @@ impl History {
         if result == "*" {
             game.complete = false;
         }
-        let pgn = pgn(&game.initial, &game.plies, result, game.complete);
+        let pgn = pgn(
+            &game.initial,
+            &game.plies,
+            result,
+            game.complete,
+            game.started,
+        );
         self.completed.push_back(
             json!({"id":id, "started":game.started, "engine":game.engine,
             "profile":game.profile, "side":game.side, "initial":game.initial, "plies":game.plies,
-            "result":result, "complete":game.complete, "pgn":pgn}),
+            "result":result, "complete":game.complete, "pgn":pgn,
+            "evaluation_perspective":"white","ponder_hits":game.ponder_hits,
+            "ponder_misses":game.ponder_misses,"cloud_results":game.cloud_results}),
         );
         if self.completed.len() > LIMIT {
             self.completed.pop_front();
@@ -148,6 +181,9 @@ impl History {
     }
     pub fn delete(&mut self, id: u64) {
         self.completed.retain(|entry| entry["id"] != id);
+    }
+    pub fn clear_saved(&mut self) {
+        self.completed.clear();
     }
     pub fn index(&self) -> Value {
         Value::Array(
@@ -169,6 +205,15 @@ impl History {
             .iter()
             .find(|entry| entry["id"] == id)
             .cloned()
+    }
+
+    pub fn position(&self, id: u64, ply: usize) -> Option<(&str, bool)> {
+        let game = self.completed.iter().find(|entry| entry["id"] == id)?;
+        let entry = game.get("plies")?.get(ply)?;
+        let known = entry["rule50_known"]
+            .as_bool()
+            .unwrap_or_else(|| game["initial"] == recognition::INITIAL);
+        Some((entry["fen"].as_str()?, known))
     }
 }
 
@@ -243,8 +288,18 @@ fn san(board: &Board, mv: ChessMove, next: &Board) -> Option<String> {
     Some(value)
 }
 
-fn pgn(initial: &str, plies: &[Value], result: &str, complete: bool) -> String {
-    let mut text = format!("[Event \"PlyNova\"]\n[Site \"Local\"]\n[Date \"????.??.??\"]\n[Round \"-\"]\n[White \"?\"]\n[Black \"?\"]\n[Result \"{result}\"]\n");
+fn pgn(initial: &str, plies: &[Value], result: &str, complete: bool, started: u64) -> String {
+    let date = time::OffsetDateTime::from_unix_timestamp(started as i64)
+        .map(|time| {
+            format!(
+                "{:04}.{:02}.{:02}",
+                time.year(),
+                u8::from(time.month()),
+                time.day()
+            )
+        })
+        .unwrap_or_else(|_| "????.??.??".into());
+    let mut text = format!("[Event \"PlyNova\"]\n[Site \"Local\"]\n[Date \"{date}\"]\n[Round \"-\"]\n[White \"?\"]\n[Black \"?\"]\n[Result \"{result}\"]\n");
     if initial != recognition::INITIAL {
         text.push_str(&format!("[SetUp \"1\"]\n[FEN \"{initial}\"]\n"));
     }
@@ -291,5 +346,31 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("1. e4 {Incomplete history} *"));
+    }
+
+    #[test]
+    fn saved_clock_requires_known_history_or_a_confirmed_zeroing_move() {
+        let from = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 12";
+        let after_king = "4k3/8/8/8/8/8/4P3/3K4 b - - 1 12";
+        let after_reply = "3k4/8/8/8/8/8/4P3/3K4 w - - 2 13";
+        let after_pawn = "3k4/8/8/8/8/4P3/8/3K4 b - - 0 13";
+        let mut history = History::default();
+        history.start(from, "blitz", None, Some("w".into()));
+        history.observe(from, after_king, None);
+        history.observe(after_king, after_reply, None);
+        history.observe(after_reply, after_pawn, None);
+        history.record_ponder(2, 3);
+        history.record_cloud_result();
+        history.finish(None);
+        let game = &history.list()[0];
+        let id = game["id"].as_u64().unwrap();
+        assert_eq!(history.position(id, 0), Some((after_king, false)));
+        assert_eq!(history.position(id, 2), Some((after_pawn, true)));
+        assert_eq!(game["ponder_hits"], 2);
+        assert_eq!(game["ponder_misses"], 3);
+        assert_eq!(game["cloud_results"], 1);
+        assert!(!game["pgn"].as_str().unwrap().contains("????.??.??"));
+        history.clear_saved();
+        assert!(history.position(id, 2).is_none());
     }
 }

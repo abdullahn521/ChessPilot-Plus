@@ -55,6 +55,69 @@ pub fn can_reset(terminal: bool, lost_board: bool, previous: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chesspilot_core::detection::{Detection, CHESSBOARD_CLASS_ID, CLASS_TO_FEN};
+
+    fn raw(fen: &str) -> RawObservation {
+        let detection = |x, y, size, class_id| Detection {
+            x,
+            y,
+            width: size,
+            height: size,
+            class_id,
+            confidence: 0.98,
+        };
+        let mut boxes = vec![detection(0.0, 0.0, 640.0, CHESSBOARD_CLASS_ID)];
+        for (row, rank) in placement(fen).split('/').enumerate() {
+            let mut column = 0;
+            for piece in rank.chars() {
+                if let Some(empty) = piece.to_digit(10) {
+                    column += empty;
+                } else {
+                    let class = CLASS_TO_FEN
+                        .iter()
+                        .position(|value| *value == piece)
+                        .unwrap();
+                    boxes.push(detection(
+                        f64::from(column) * 80.0 + 8.0,
+                        row as f64 * 80.0 + 8.0,
+                        64.0,
+                        class as u8,
+                    ));
+                    column += 1;
+                }
+            }
+        }
+        RawObservation {
+            boxes,
+            source: crate::desktop::CaptureBounds {
+                x: 0,
+                y: 0,
+                width: 640,
+                height: 640,
+            },
+            captured_at: std::time::Instant::now(),
+            inference_count: 1,
+        }
+    }
+
+    #[test]
+    fn trusts_both_initial_orientations_and_requires_a_match_midgame() {
+        let normal = orient(&raw(INITIAL), None).unwrap().unwrap();
+        assert_eq!(normal.1, Some(Color::White));
+        let flipped = orient(&raw(&flip_board(INITIAL).unwrap()), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(flipped.1, Some(Color::Black));
+        assert_eq!(placement(&normal.0.fen), placement(&flipped.0.fen));
+
+        let middle = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        let rotated = raw(&flip_board(middle).unwrap());
+        assert_eq!(orient(&rotated, None).unwrap().unwrap().1, None);
+        assert_eq!(
+            orient(&rotated, Some(middle)).unwrap().unwrap().1,
+            Some(Color::Black)
+        );
+    }
 
     #[test]
     fn ambiguous_nonterminal_transitions_require_confirmation() {

@@ -118,12 +118,16 @@ pub fn request(value: Value) -> Result<Value, String> {
         "history" => return Ok(json!({"games":session.history_index()})),
         "game" => return session.game(value["id"].as_u64().ok_or("Expected game ID")?),
         "delete_game" => session.delete_game(value["id"].as_u64().ok_or("Expected game ID")?),
+        "clear_history" => session.clear_history(),
         "configure" => session.configure(&value)?,
         "new_game" => session.new_game(&value)?,
         "authorize_game" => session.authorize_game()?,
         "scan_board" => session.scan_board(false)?,
         "calibrate_board" => session.scan_board(true)?,
-        "benchmark_engine" => session.benchmark_engine()?,
+        "clear_calibration" => session.clear_calibration()?,
+        "benchmark_engine" => {
+            session.benchmark_engine(value["compare_threads"].as_bool().unwrap_or(false))?
+        }
         "initialize_engine" => session.initialize_engine(&value)?,
         "initialize" => session.initialize(&value, true)?,
         "initialize_capture" => session.initialize_capture(&value)?,
@@ -145,6 +149,13 @@ pub fn request(value: Value) -> Result<Value, String> {
                 .and_then(Value::as_str)
                 .ok_or("Missing FEN")?
                 .into(),
+        )?,
+        "review_position" => session.review_position(
+            value["id"].as_u64().ok_or("Expected game ID")?,
+            value["ply"]
+                .as_u64()
+                .and_then(|ply| usize::try_from(ply).ok())
+                .ok_or("Expected saved move index")?,
         )?,
         "stop" => session.stop(),
         "capture_lost" => session.capture_lost(

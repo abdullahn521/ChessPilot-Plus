@@ -154,6 +154,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private fun Rect.json() = org.json.JSONArray(listOf(left, top, right, bottom))
 
     private fun boardBounds(): PaneRect? {
+        if (state.optInt("missed_scans") > 0 || state.optBoolean("new_game_hint")) return null
         val board = state.optJSONObject("board") ?: return null
         val left = board.optDouble("left")
         val top = board.optDouble("top")
@@ -197,7 +198,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
             setPadding(dp(8), dp(6), dp(8), dp(2))
         }
         val stats = android.widget.TextView(service).apply {
-            maxLines = 3
+            maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             textSize = 12f
             setTextColor(Color.WHITE)
@@ -231,12 +232,35 @@ class PhoneOverlay(private val service: AccessibilityService) {
         val search = state.optJSONObject("search")
         val analysis = state.optJSONObject("analysis")
         val metrics = analysis?.optJSONObject("metrics")
-        val tablebase = state.optJSONObject("tablebase")?.optJSONObject("result")
+        val cloud = state.optJSONObject("tablebase")
         val profile = search?.optString("profile")?.replaceFirstChar { it.uppercase() } ?: "Blitz"
-        val moveData = if (metrics == null || metrics.isNull("reason") || metrics.optString("reason").isEmpty()) "No recent search"
-            else "${metrics.optLong("elapsed_ms")} ms · depth ${analysis.optInt("depth")}"
-        panelLabel?.text = "$profile · $moveData\n" +
-            (tablebase?.optString("category")?.let { "Syzygy · $it" } ?: state.optString("status", "Local search"))
+        val side = when (state.optString("color")) { "w" -> "W"; "b" -> "B"; else -> "?" }
+        val searchLine = if (metrics == null || metrics.optString("reason").isEmpty()) "No completed search"
+            else "Depth ${analysis?.optInt("depth")} · ${metrics.optLong("elapsed_ms")} ms"
+        val nps = metrics?.takeUnless { it.isNull("nps") }?.optLong("nps")
+        val eval = analysis?.optJSONObject("score")?.let {
+            if (it.optString("kind") == "mate") "M${it.optInt("value")}"
+            else String.format(java.util.Locale.ROOT, "%+.2f", it.optInt("value") / 100.0)
+        }
+        val endgames = when (cloud?.optString("status")) {
+            "verified" -> "Syzygy ${cloud.optJSONObject("result")?.optString("category").orEmpty()}"
+            "cached" -> "Cached Syzygy"
+            "pending" -> "Checking Syzygy"
+            "unavailable" -> "Local (cloud offline)"
+            else -> "Local engine"
+        }
+        val recognition = when {
+            state.optBoolean("new_game_hint") -> "New game?"
+            state.optBoolean("ponder_active") -> "Pondering"
+            state.optInt("missed_scans") > 0 -> "Board missing"
+            state.optBoolean("turn_confirmed") -> "Board ready"
+            else -> "Board unconfirmed"
+        }
+        panelLabel?.text = listOfNotNull(
+            "$profile · $side", searchLine,
+            listOfNotNull(eval, nps?.let { "${it / 1000}k N/s" }).joinToString(" · ").takeIf { it.isNotBlank() },
+            "$recognition · $endgames"
+        ).joinToString("\n")
     }
 
     private fun closePanel() {
@@ -313,7 +337,9 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private fun glass(radius: Int): LayerDrawable {
         val corner = dp(radius).toFloat()
         val surface = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xF5332948.toInt(), 0xF2181523.toInt())).apply {
+            if (state.optBoolean("overlay_contrast"))
+                intArrayOf(0xFF282137.toInt(), 0xFF12111A.toInt())
+            else intArrayOf(0xF5332948.toInt(), 0xF2181523.toInt())).apply {
             cornerRadius = corner
         }
         val reflection = GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -352,7 +378,8 @@ class PhoneOverlay(private val service: AccessibilityService) {
         if (Build.VERSION.SDK_INT >= 26) tooltipText = value
     }
 
-    private fun animated() = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
+    private fun animated() = state.optBoolean("overlay_animations", true) &&
+        (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
 
     private fun animateRotation(view: View?, angle: Float) {
         if (view == null) return
@@ -417,7 +444,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         root.background = glass(if (expanded) 15 else 24)
         if (!expanded) renderBubble() else renderPanel()
         update(state)
-        feedback(root.getChildAt(0))
+        for (index in 0 until root.childCount) feedback(root.getChildAt(index), 200)
     }
 
     private fun renderBubble() {
@@ -450,7 +477,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
             if (command("new_game")) {
                 reset?.let { button ->
                     if (animated()) ObjectAnimator.ofFloat(button, View.ROTATION, 0f, -55f, 0f).apply {
-                        duration = 360
+                        duration = 265
                         interpolator = OvershootInterpolator(1.4f)
                     }.start()
                 }
@@ -471,7 +498,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
                     if (animated()) ObjectAnimator.ofPropertyValuesHolder(view,
                         PropertyValuesHolder.ofFloat(View.ROTATION, 0f, 34f, 0f),
                         PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.25f, 1f),
-                        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.25f, 1f)).apply { duration = 310 }.start()
+                        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.25f, 1f)).apply { duration = 255 }.start()
                 }
             }
         }.apply { background = ripple(TILE, ACTIVE) }
@@ -516,7 +543,12 @@ class PhoneOverlay(private val service: AccessibilityService) {
 
     fun update(snapshot: JSONObject) {
         if (closed) return
+        val contrastChanged = state.optBoolean("overlay_contrast") != snapshot.optBoolean("overlay_contrast")
         state = snapshot
+        if (contrastChanged) {
+            root.background = glass(if (expanded) 15 else 24)
+            panel?.background = glass(15)
+        }
         val color = snapshot.optString("color")
         val busy = snapshot.optBoolean("busy")
         val automatic = snapshot.optBoolean("auto_mode")

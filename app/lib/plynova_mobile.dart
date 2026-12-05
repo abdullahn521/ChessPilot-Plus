@@ -146,6 +146,11 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           icon: const Icon(Icons.open_in_new),
           label: const Text('Show floating controls'),
         ),
+        if ((state['missed_scans'] as int? ?? 0) >= 6)
+          TextButton(
+            onPressed: busy ? null : () => pilot.platformAction('scanBoard'),
+            child: const Text('Board scans paused. Show the board and rescan'),
+          ),
       ],
       if (pilot.error != null && state['engine_ready'] != true)
         TextButton.icon(
@@ -203,6 +208,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
     final analysis = state['analysis'] as Map? ?? {};
     final metrics = analysis['metrics'] as Map? ?? {};
     final timing = state['timing'] as Map? ?? {};
+    final score = analysis['score'] as Map? ?? {};
     return [
       _panel(
         child: Column(
@@ -212,6 +218,8 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
               state['engine_name'] as String? ?? 'Stockfish',
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            if (state['engine_variant'] case final String variant)
+              Text(variant),
             const SizedBox(height: 9),
             Wrap(
               spacing: 15,
@@ -225,6 +233,31 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   _metric('Depth', value.toString()),
                 if (metrics['nps'] case final num value)
                   _metric('Nodes/s', value.toString()),
+                if (metrics['nodes'] case final num value)
+                  _metric('Nodes', value.toString()),
+                if (metrics['selective_depth'] case final num value)
+                  _metric('Selective depth', value.toString()),
+                if (metrics['requested_depth'] case final num value)
+                  _metric('Requested depth', value.toString()),
+                if (metrics['budget_ms'] case final num value)
+                  _metric('Engine budget', '${value.toInt()} ms'),
+                if (metrics['reason'] case final String value
+                    when value.isNotEmpty)
+                  _metric('Search ended', switch (value) {
+                    'stable' => 'Stable evaluation',
+                    'budget' => 'Time limit reached',
+                    'cancelled' => 'Stopped',
+                    _ => 'Complete',
+                  }),
+                if (score['value'] case final num value)
+                  _metric(
+                    'Evaluation',
+                    score['kind'] == 'mate'
+                        ? 'Mate $value'
+                        : (value / 100).toStringAsFixed(2),
+                  ),
+                if (metrics['tablebase_hits'] case final num value)
+                  _metric('Engine tablebase hits', value.toString()),
                 if (state['ponder_hits'] case final num value)
                   _metric('Ponder hits', value.toString()),
                 if (state['ponder_misses'] case final num value)
@@ -238,6 +271,12 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                 if (tablebase['enabled'] == true) ...[
                   if (tablebase['latency_ms'] case final num value)
                     _metric('Last cloud request', '${value.toInt()} ms'),
+                  if (tablebase['cache_hits'] case final num value)
+                    _metric('Cache hits', value.toString()),
+                  if (tablebase['cache_misses'] case final num value)
+                    _metric('Cache misses', value.toString()),
+                  if (tablebase['errors'] case final num value)
+                    _metric('Cloud failures', value.toString()),
                   _metric('Endgame', switch (tablebase['status']) {
                     'cached' => 'Cached result',
                     'pending' => 'Checking Lichess',
@@ -248,11 +287,18 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                 ],
               ],
             ),
+            if (metrics['pv'] case final List moves when moves.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: SelectableText(
+                  'Principal variation  ${moves.join(' ')}',
+                ),
+              ),
             if (tablebase['result'] case final Map result)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
-                  'Syzygy · ${result['category']}${result['dtz'] == null ? '' : ' · DTZ ${result['dtz']}'}',
+                  'Syzygy · ${result['category']} · ${result['uci']}${result['dtz'] == null ? '' : ' · DTZ ${result['dtz']}'}',
                 ),
               ),
             const SizedBox(height: 12),
@@ -263,12 +309,23 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
               icon: const Icon(Icons.speed_outlined),
               label: const Text('Run device benchmark'),
             ),
+            TextButton.icon(
+              onPressed: busy || state['engine_ready'] != true
+                  ? null
+                  : () => pilot.command('benchmark_engine', {
+                      'compare_threads': true,
+                    }),
+              icon: const Icon(Icons.compare_arrows),
+              label: const Text('Compare thread counts'),
+            ),
             if (state['benchmark'] case final List samples)
               for (final sample in samples.whereType<Map>())
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    '${sample['position']} · ${sample['elapsed_ms']} ms · depth ${sample['depth']}',
+                    sample['status'] == 'deadline'
+                        ? '${sample['position']} · ${sample['threads']} threads · missed ${sample['budget_ms']} ms deadline'
+                        : '${sample['position']} · ${sample['threads']} threads · ${sample['elapsed_ms']} ms · depth ${sample['depth']}',
                   ),
                 ),
           ],
@@ -277,6 +334,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
       const SizedBox(height: 12),
       _panel(
         child: ExpansionTile(
+          key: const PageStorageKey('android-advanced-engine'),
           tilePadding: EdgeInsets.zero,
           title: const Text('Advanced'),
           children: [
@@ -442,7 +500,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   item['complete'] == true ? 'Completed game' : 'Partial game',
                 ),
                 subtitle: Text(
-                  '${item['length']} moves · ${item['profile']} · ${item['result']}',
+                  '${_gameDate(item)} · ${item['length']} plies · ${item['profile']} · ${item['result']}',
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => setState(() {
@@ -454,8 +512,9 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           ),
       ];
     }
-    final moves = (game['plies'] as List).whereType<Map>().toList();
+    final moves = (game['plies'] as List? ?? []).whereType<Map>().toList();
     final active = moves.isEmpty ? null : moves[selectedMove];
+    final searchTimes = moves.map((move) => move['search_ms']).whereType<num>();
     return [
       Row(
         children: [
@@ -470,26 +529,13 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             ),
           ),
           IconButton(
-            tooltip: 'Copy PGN',
-            onPressed: () async {
-              await Clipboard.setData(
-                ClipboardData(text: game['pgn'] as String),
-              );
-              if (mounted) {
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(const SnackBar(content: Text('PGN copied')));
-              }
-            },
-            icon: const Icon(Icons.copy_all_outlined),
+            tooltip: 'Share PGN file',
+            onPressed: () => pilot.platformAction('shareGame', game['id']),
+            icon: const Icon(Icons.ios_share),
           ),
           IconButton(
             tooltip: 'Delete game',
-            onPressed: () => setState(() {
-              pilot.command('delete_game', {'id': game['id']});
-              review = null;
-              _readHistory();
-            }),
+            onPressed: () => _deleteHistory(game['id']),
             icon: const Icon(Icons.delete_outline),
           ),
         ],
@@ -499,19 +545,45 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'Evaluation',
+              'Evaluation for White',
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
+            Text(
+              '${_gameDate(game)} · ${game['side'] == 'w'
+                  ? 'White'
+                  : game['side'] == 'b'
+                  ? 'Black'
+                  : 'Side unconfirmed'} · ${game['result']}',
+            ),
+            if (game['engine'] case final String engine)
+              Text('$engine · ${game['profile']}'),
             if (moves.any((move) => move['evaluation_cp'] is num))
               SizedBox(
                 height: 90,
-                child: CustomPaint(painter: _EvaluationLine(moves)),
+                child: CustomPaint(
+                  painter: _EvaluationLine(
+                    moves,
+                    sign:
+                        game['evaluation_perspective'] != 'white' &&
+                            game['side'] == 'b'
+                        ? -1
+                        : 1,
+                  ),
+                ),
               )
             else
               const Padding(
                 padding: EdgeInsets.only(top: 8),
                 child: Text('No recorded evaluations'),
               ),
+            if (searchTimes.isNotEmpty)
+              Text(
+                '${(searchTimes.reduce((a, b) => a + b) / searchTimes.length).round()} ms average search · ${searchTimes.length} searches',
+              ),
+            if (game['ponder_hits'] case final num hits)
+              Text('Pondering · $hits hits, ${game['ponder_misses']} misses'),
+            if (game['cloud_results'] case final num lookups)
+              Text('Cloud tablebase · $lookups advisory results'),
           ],
         ),
       ),
@@ -520,7 +592,10 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           onPressed: busy
               ? null
               : () {
-                  pilot.command('analyze', {'fen': active['fen']});
+                  pilot.command('review_position', {
+                    'id': game['id'],
+                    'ply': selectedMove,
+                  });
                   _go(1);
                 },
           icon: const Icon(Icons.search),
@@ -539,10 +614,55 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
     ];
   }
 
+  String _gameDate(Map game) {
+    final started = game['started'];
+    if (started is! int) return 'Date unavailable';
+    return MaterialLocalizations.of(
+      context,
+    ).formatCompactDate(DateTime.fromMillisecondsSinceEpoch(started * 1000));
+  }
+
+  Future<void> _deleteHistory([Object? id]) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(id == null ? 'Delete saved games?' : 'Delete this game?'),
+        content: const Text('Export any games you want to keep first.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && accepted == true) {
+      setState(() {
+        if (id == null) {
+          pilot.command('clear_history');
+        } else {
+          pilot.command('delete_game', {'id': id});
+        }
+        review = null;
+        _readHistory();
+      });
+    }
+  }
+
   List<Widget> _settings() => [
     _panel(
       child: Column(
         children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Automatic board recognition'),
+            value: state['auto_recognition'] != false,
+            onChanged: (value) => pilot.configure({'auto_recognition': value}),
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('My pieces are normally at the bottom'),
@@ -574,10 +694,29 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Calibrate visible board'),
+            title: const Text('Show board and scan'),
             onTap: busy || state['capture_ready'] != true
                 ? null
-                : () => pilot.command('calibrate_board'),
+                : () => pilot.platformAction('scanBoard'),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Show board and calibrate'),
+            subtitle: Text(
+              state['calibrated'] == true
+                  ? 'A board region is saved on this device.'
+                  : 'Open the board behind PlyNova before calibrating.',
+            ),
+            onTap: busy || state['capture_ready'] != true
+                ? null
+                : () => pilot.platformAction('calibrateBoard'),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Clear calibration'),
+            onTap: busy || state['calibrated'] != true
+                ? null
+                : () => pilot.command('clear_calibration'),
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -610,6 +749,24 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
     _panel(
       child: Column(
         children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Overlay animations'),
+            value: state['overlay_animations'] != false,
+            onChanged: (value) =>
+                pilot.configure({'overlay_animations': value}),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Opaque overlay glass'),
+            value: state['overlay_contrast'] == true,
+            onChanged: (value) => pilot.configure({'overlay_contrast': value}),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Reset floating control position'),
+            onTap: () => pilot.platformAction('resetOverlayPosition'),
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Lichess endgame lookup'),
@@ -660,13 +817,18 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             onTap: () => showAboutDialog(
               context: context,
               applicationName: 'PlyNova',
-              applicationVersion: '2.0.0',
+              applicationVersion: '2.0.1',
               children: const [
                 Text(
                   'Based on ChessPilot. Engine by the Stockfish contributors. Optional endgame data by Lichess.',
                 ),
               ],
             ),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Delete saved games'),
+            onTap: _deleteHistory,
           ),
         ],
       ),
@@ -701,8 +863,9 @@ class _EmptyHistory extends StatelessWidget {
 }
 
 class _EvaluationLine extends CustomPainter {
-  const _EvaluationLine(this.moves);
+  const _EvaluationLine(this.moves, {required this.sign});
   final List<Map> moves;
+  final int sign;
   @override
   void paint(Canvas canvas, Size size) {
     final line = Paint()
@@ -710,20 +873,19 @@ class _EvaluationLine extends CustomPainter {
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke;
     final path = Path();
+    final marker = Paint()..color = line.color;
     var connected = false;
     for (var i = 0; i < moves.length; i++) {
       final value = moves[i]['evaluation_cp'] as num?;
-      if (value == null) {
-        connected = false;
-        continue;
-      }
+      if (value == null) continue;
       final x = i / (moves.length < 2 ? 1 : moves.length - 1) * size.width;
-      final y = (0.5 - value.clamp(-1000, 1000) / 2000) * size.height;
+      final y = (0.5 - (value * sign).clamp(-1000, 1000) / 2000) * size.height;
       if (connected) {
         path.lineTo(x, y);
       } else {
         path.moveTo(x, y);
       }
+      canvas.drawCircle(Offset(x, y), 2.2, marker);
       connected = true;
     }
     canvas.drawLine(
@@ -735,7 +897,8 @@ class _EvaluationLine extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_EvaluationLine oldDelegate) => oldDelegate.moves != moves;
+  bool shouldRepaint(_EvaluationLine oldDelegate) =>
+      oldDelegate.moves != moves || oldDelegate.sign != sign;
 }
 
 class _NovaMark extends CustomPainter {

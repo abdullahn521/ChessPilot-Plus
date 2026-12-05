@@ -100,10 +100,10 @@ class PilotController extends ChangeNotifier {
     }
   }
 
-  Future<void> platformAction(String name) async {
+  Future<void> platformAction(String name, [Object? arguments]) async {
     try {
       if (name == 'exit') command('stop');
-      await android!.action(name);
+      await android!.action(name, arguments);
       if (name == 'exit') {
         _timer?.cancel();
         _timer = null;

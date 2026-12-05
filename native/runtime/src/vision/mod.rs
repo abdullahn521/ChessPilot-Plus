@@ -2,6 +2,7 @@
 mod onnx;
 mod preprocess;
 use chesspilot_core::{
+    board::BoardGeometry,
     config::BOARD_DETECTION_CONFIDENCE,
     detection::{get_fen_from_position, Detection, CHESSBOARD_CLASS_ID},
     Color,
@@ -10,13 +11,46 @@ pub use onnx::OnnxPredictor;
 pub use preprocess::{preprocess_image, Letterbox, RgbFrame};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub type Calibration = ([usize; 4], usize, usize);
+
+pub fn calibrated_region(board: BoardGeometry, width: usize, height: usize) -> Calibration {
+    let margin = board.square_size * 0.45;
+    let size = board.square_size * 8.0;
+    (
+        [
+            (board.x - margin).floor().max(0.0) as usize,
+            (board.y - margin).floor().max(0.0) as usize,
+            (board.x + size + margin).ceil().min(width as f64) as usize,
+            (board.y + size + margin).ceil().min(height as f64) as usize,
+        ],
+        width,
+        height,
+    )
+}
+
+pub fn calibration_matches(saved: Calibration, board: BoardGeometry, w: usize, h: usize) -> bool {
+    let (rect, width, height) = saved;
+    if (width, height) != (w, h) {
+        return false;
+    }
+    let (current, _, _) = calibrated_region(board, w, h);
+    let tolerance = (rect[2]
+        .saturating_sub(rect[0])
+        .min(rect[3].saturating_sub(rect[1]))
+        / 24)
+        .max(4);
+    rect.into_iter()
+        .zip(current)
+        .all(|(a, b)| a.abs_diff(b) <= tolerance)
+}
+
 pub trait Predictor {
     fn predict(&mut self, frame: &RgbFrame) -> Result<Vec<Detection>, String>;
 }
 pub struct BoardReader<P> {
     pub predictor: P,
     pub inference_count: usize,
-    region: Option<([usize; 4], usize, usize)>,
+    region: Option<Calibration>,
 }
 impl<P: Predictor> BoardReader<P> {
     pub fn new(predictor: P) -> Self {
@@ -26,7 +60,7 @@ impl<P: Predictor> BoardReader<P> {
             region: None,
         }
     }
-    pub fn calibrate(&mut self, region: Option<([usize; 4], usize, usize)>) {
+    pub fn calibrate(&mut self, region: Option<Calibration>) {
         self.region = region;
     }
 
@@ -95,11 +129,13 @@ impl<P: Predictor> BoardReader<P> {
         cancelled: &AtomicBool,
     ) -> Result<Option<Vec<Detection>>, String> {
         self.inference_count = 0;
-        if let Some((rect, width, height)) = self.region {
+        if let Some(saved @ (rect, width, height)) = self.region {
             if (width, height) == (frame.width(), frame.height()) {
                 if let Ok(boxes) = self.predict_region(frame, rect, cancelled) {
-                    if valid(&boxes)? {
-                        return Ok(Some(boxes));
+                    if let Some(board) = get_fen_from_position(Color::White, &boxes)? {
+                        if calibration_matches(saved, board.geometry, width, height) {
+                            return Ok(Some(boxes));
+                        }
                     }
                 }
             }
@@ -136,6 +172,26 @@ impl<P: Predictor> BoardReader<P> {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod calibration_tests {
+    use super::*;
+
+    #[test]
+    fn calibrated_crop_accepts_jitter_and_rejects_moves_size_and_display_changes() {
+        let board = BoardGeometry::new(100.0, 150.0, 55.0).unwrap();
+        let saved = calibrated_region(board, 680, 800);
+        for (x, y, size, width, height, expected) in [
+            (103.0, 149.0, 55.5, 680, 800, true),
+            (128.0, 150.0, 55.0, 680, 800, false),
+            (100.0, 150.0, 60.0, 680, 800, false),
+            (100.0, 150.0, 55.0, 800, 680, false),
+        ] {
+            let board = BoardGeometry::new(x, y, size).unwrap();
+            assert_eq!(calibration_matches(saved, board, width, height), expected);
+        }
     }
 }
 fn valid(boxes: &[Detection]) -> Result<bool, String> {

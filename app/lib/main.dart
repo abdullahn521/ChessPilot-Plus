@@ -510,6 +510,7 @@ class _PilotControlsState extends State<PilotControls> {
                 child: const Text('Open accessibility settings'),
               ),
               ExpansionTile(
+                key: const PageStorageKey('android-permission-help'),
                 tilePadding: EdgeInsets.zero,
                 title: const Text(
                   "Can't enable touch control?",

@@ -61,6 +61,39 @@ void main() {
       expect(depthSlider.min, 8);
       expect(depthSlider.max, 30);
       expect(depthSlider.divisions, 22);
+      await tester.scrollUntilVisible(find.text('Bullet'), 220);
+      await tester.tap(find.text('Bullet'));
+      await tester.pumpAndSettle();
+      expect(first.state!['search']['search_mode'], 'adaptive');
+      expect(first.state!['search']['profile'], 'bullet');
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Confirmed moves are saved here'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Automatic board recognition'));
+      await tester.pumpAndSettle();
+      expect(first.state!['auto_recognition'], false);
+      await tester.scrollUntilVisible(find.text('Overlay animations'), 250);
+      await tester.tap(find.text('Overlay animations'));
+      await tester.pumpAndSettle();
+      expect(first.state!['overlay_animations'], false);
+      await tester.scrollUntilVisible(find.text('Lichess endgame lookup'), 250);
+      await tester.tap(find.text('Lichess endgame lookup'));
+      await tester.pumpAndSettle();
+      expect(find.text('Use Lichess endgame lookup?'), findsOneWidget);
+      expect(first.state!['tablebase']['enabled'], false);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Open accessibility settings'),
+        -220,
+      );
       expect(find.text('Open accessibility settings'), findsOneWidget);
       expect(find.text('Share entire display'), findsNothing);
       expect(find.byTooltip('Shortcuts'), findsNothing);
@@ -147,6 +180,8 @@ void main() {
         ..initialize(initializeEngine: false);
       await tester.pump();
       expect(second.state!['depth'], 22);
+      expect(second.state!['overlay_animations'], false);
+      expect(second.state!['auto_recognition'], false);
       expect(second.error, isNull);
       expect(second.state!['color'], 'w');
       final updated = client.request({

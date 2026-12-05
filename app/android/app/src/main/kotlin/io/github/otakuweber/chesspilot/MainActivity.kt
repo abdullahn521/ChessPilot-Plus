@@ -31,7 +31,10 @@ class MainActivity : FlutterActivity() {
                             }
                         },"ChessPilot setup").start()
                     }
-                    "status" -> result.success(PilotRuntime.status())
+                    "status" -> {
+                        if (PilotRuntime.dashboardVisible) CloudTablebase.poll()
+                        result.success(PilotRuntime.status())
+                    }
                     "shareLogs" -> {
                         val reply=org.json.JSONObject(PlatformBridge.request(org.json.JSONObject().put("command","diagnostics").put("include_tail",true).toString()))
                         check(reply.optBoolean("ok")) {reply.optString("error")}
@@ -43,7 +46,25 @@ class MainActivity : FlutterActivity() {
                         val send=Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         send.clipData=android.content.ClipData.newRawUri("PlyNova recent logs",uri)
-                        startActivity(Intent.createChooser(send,"Share recent ChessPilot logs"))
+                        startActivity(Intent.createChooser(send,"Share recent PlyNova logs"))
+                        result.success(null)
+                    }
+                    "shareGame" -> {
+                        val id = (call.arguments as? Number)?.toLong()
+                            ?: throw IllegalArgumentException("Expected saved game ID")
+                        val pgn = PilotRuntime.command("game", org.json.JSONObject().put("id", id)).getString("pgn")
+                        check(pgn.length <= 200_000) { "Saved game is too large to export" }
+                        val folder = java.io.File(cacheDir, "pgn-exports").apply { mkdirs() }
+                        folder.listFiles()?.filter {
+                            it.extension == "pgn" && System.currentTimeMillis() - it.lastModified() > 86_400_000
+                        }?.forEach { it.delete() }
+                        val file = java.io.File(folder, "PlyNova-$id.pgn")
+                        file.writeText(pgn)
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.diagnostics", file)
+                        val send = Intent(Intent.ACTION_SEND).setType("application/x-chess-pgn")
+                            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri(file.name, uri)
+                        startActivity(Intent.createChooser(send, "Share game as PGN"))
                         result.success(null)
                     }
                     "enableTouch" -> {
@@ -74,6 +95,17 @@ class MainActivity : FlutterActivity() {
                     "showControls" -> {
                         check(PilotRuntime.captureEpoch != 0L && PilotTouchService.current != null) { "Enable touch control and screen sharing first" }
                         moveTaskToBack(true)
+                        result.success(null)
+                    }
+                    "scanBoard", "calibrateBoard" -> {
+                        val touch = checkNotNull(PilotTouchService.current) { "Enable PlyNova touch control first" }
+                        touch.requestBoardScan(call.method == "calibrateBoard")
+                        moveTaskToBack(true)
+                        result.success(null)
+                    }
+                    "resetOverlayPosition" -> {
+                        getSharedPreferences("phone_controls", MODE_PRIVATE).edit()
+                            .remove("right").remove("vertical").apply()
                         result.success(null)
                     }
                     "exit" -> PilotRuntime.exit(applicationContext) { error ->

@@ -57,11 +57,11 @@ impl Tablebase {
         self.status = None;
     }
 
-    pub fn consider(&mut self, fen: &str, generation: u64, live: bool) {
+    pub fn consider(&mut self, fen: &str, generation: u64, live: bool) -> bool {
         self.visible = None;
         if !self.enabled || !eligible(fen) {
             self.clear_position();
-            return;
+            return false;
         }
         let key = key(fen);
         if self
@@ -75,7 +75,7 @@ impl Tablebase {
             self.visible = Some(result.clone());
             self.status = Some("cached");
             self.cache_hits = self.cache_hits.saturating_add(1);
-            return;
+            return true;
         }
         self.cache_misses = self.cache_misses.saturating_add(1);
         let now = Instant::now();
@@ -85,12 +85,12 @@ impl Tablebase {
             .is_some_and(|job| now.duration_since(job.started) < Duration::from_secs(2))
         {
             self.status = Some("pending");
-            return;
+            return false;
         }
         self.pending = None;
         self.status = None;
         if !live || self.next_request.is_some_and(|time| now < time) {
-            return;
+            return false;
         }
         self.next_request = Some(now + Duration::from_secs(1));
         self.status = Some("pending");
@@ -101,23 +101,27 @@ impl Tablebase {
             started: now,
             dispatched: false,
         });
+        false
     }
 
     pub fn take(&mut self, generation: u64) -> Value {
+        if self.pending.as_ref().is_some_and(|pending| {
+            pending.generation != generation || pending.started.elapsed() >= Duration::from_secs(2)
+        }) {
+            self.pending = None;
+            self.status = Some("unavailable");
+            self.errors = self.errors.saturating_add(1);
+        }
         self.pending
             .as_mut()
-            .filter(|p| {
-                p.generation == generation
-                    && !p.dispatched
-                    && p.started.elapsed() < Duration::from_secs(2)
-            })
+            .filter(|p| !p.dispatched)
             .map_or(Value::Null, |p| {
                 p.dispatched = true;
                 json!({"token":p.token,"fen":p.fen})
             })
     }
 
-    pub fn finish(&mut self, token: u64, status: u64, data: &Value, generation: u64) {
+    pub fn finish(&mut self, token: u64, status: u64, data: &Value, generation: u64) -> bool {
         if status == 429 {
             self.next_request = Some(Instant::now() + Duration::from_secs(60));
         }
@@ -126,11 +130,11 @@ impl Tablebase {
             .as_ref()
             .is_none_or(|p| p.token != token || !p.dispatched)
         {
-            return;
+            return false;
         }
         let pending = self.pending.take().unwrap();
         if !self.enabled || pending.generation != generation {
-            return;
+            return false;
         }
         let elapsed = pending.started.elapsed();
         self.latency_ms = Some(elapsed.as_millis() as u64);
@@ -144,9 +148,11 @@ impl Tablebase {
             if self.finished.len() > 64 {
                 self.finished.pop_front();
             }
+            true
         } else {
             self.status = Some("unavailable");
             self.errors = self.errors.saturating_add(1);
+            false
         }
     }
 }

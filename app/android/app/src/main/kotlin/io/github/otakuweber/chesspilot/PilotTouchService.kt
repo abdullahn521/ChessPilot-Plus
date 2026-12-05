@@ -15,6 +15,7 @@ class PilotTouchService : AccessibilityService() {
     private var overlay: PhoneOverlay? = null
     private var lastSnapshot = 0L
     private var lastScan = 0L
+    private var manualScanPending = false
     private val poll = object : Runnable {
         override fun run() {
             if (current !== this@PilotTouchService) return
@@ -27,9 +28,11 @@ class PilotTouchService : AccessibilityService() {
                         val state = PilotRuntime.command("status").getJSONObject("state")
                         overlay?.update(state)
                         if (state.optJSONObject("tablebase")?.optBoolean("enabled") == true) CloudTablebase.poll()
-                        if (!state.optBoolean("busy") && state.optBoolean("capture_ready") &&
-                            state.optBoolean("authorized_game") && !state.optBoolean("new_game_hint") &&
-                            now - lastScan >= 3_000) {
+                        val scanDelay = recognitionDelay(state.optInt("missed_scans"))
+                        if (!manualScanPending && state.optBoolean("auto_recognition", true) &&
+                            !state.optBoolean("busy") && state.optBoolean("capture_ready") &&
+                            state.optBoolean("authorized_game") &&
+                            scanDelay != null && now - lastScan >= scanDelay) {
                             runCatching { PilotRuntime.command("scan_board") }
                             lastScan = now
                         }
@@ -56,6 +59,21 @@ class PilotTouchService : AccessibilityService() {
     fun captureStarted() {
         handler.removeCallbacks(poll)
         handler.post(poll)
+    }
+    fun requestBoardScan(calibrate: Boolean) {
+        check(!manualScanPending) { "A board scan is already pending" }
+        val epoch = PilotRuntime.captureEpoch
+        check(epoch != 0L) { "Start sharing a permitted board first" }
+        manualScanPending = true
+        handler.postDelayed({
+            manualScanPending = false
+            if (current === this && epoch == PilotRuntime.captureEpoch &&
+                !PilotRuntime.dashboardVisible && overlay?.inputReady() == true) {
+                lastScan = android.os.SystemClock.uptimeMillis()
+                runCatching { PilotRuntime.command(if (calibrate) "calibrate_board" else "scan_board") }
+                    .onFailure { android.widget.Toast.makeText(this, it.message, android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }, 550)
     }
     private fun dispatch(action: JSONObject) {
         val epoch = action.getLong("epoch")
