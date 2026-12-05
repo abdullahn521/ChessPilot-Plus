@@ -216,5 +216,7 @@ Accessibility capabilities. The FileProvider remains app-private and
 grants URI access to the exported PGN. Its additional path is limited
 to a dedicated cache directory. The follow-up required no new permission.
 See the [2.0.1 release notes](releases/plynova-2.0.1.md) for installation,
-rollback and the exact checksum. The [hosted ARM64 workflow](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47513571192)
-targets the same source revision.
+rollback and the exact checksum. The independent GitHub Actions build
+passed the native, Flutter, ARM64 assembly, package and Android unit checks
+on the same source revision. The fork's workflow skipped artifact upload.
+See the [successful hosted run](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47513571192).
