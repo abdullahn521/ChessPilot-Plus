@@ -346,3 +346,19 @@ passed the native and Flutter suites, package verification and Android release
 JVM suite. Its fresh runner used its own test signing certificate. The
 privately delivered APK was independently verified against the original
 retained certificate. Public workflow artifact upload was skipped.
+
+The final privacy review found that the board parser accepts additional FEN
+fields. The cloud mailbox now applies the existing strict UCI FEN format
+check before legal-board validation. A fresh test covers extra fields,
+invalid counters and line-breaking input. Unknown board geometry now opens
+the paginated compact disclosure. The app-private diagnostic export reports
+in-memory mode when no file writer has been configured.
+
+The privately delivered rebuild is `8e81c8dfdcccbafcede90a46b3e62bc317b18341`.
+Its archive and served stream matched SHA-256
+`c2541026527e85f47a13b11b3fe817baffc362ab504015166efe89f6671fbc56`.
+The native suite passed 136 tests. In a concurrent Stockfish 19 run, one
+opt-in ponder test hit its wall-clock deadline. The same suite passed all
+three cases on a serial rerun without changing the test or its timeout.
+All three development-engine opt-in tests, all 15 Flutter tests, and all
+six Android release JVM tests passed. APK permissions match archived 2.0.1.

@@ -95,3 +95,7 @@
 - Keep the verified `14eacd6` package as a recoverable binary checkpoint until the hardened source has finished its own package verification and signing comparison. The pending hosted run 47549356949 is useful for diagnosing the emulator interaction before the extended run.
 
 - The functional emulator run compiled and launched instrumentation. AndroidX `ActivityScenario` failed before launch because the test runtime had incompatible ActivityInvoker interfaces. The fixture now starts the Android Activity directly through Instrumentation, and the official runner is pinned explicitly. This modifies test dependencies and fixtures only.
+
+- The hardened archive from `8e81c8d` is now the private downloadable candidate. It is 193,574,064 bytes and SHA-256 is `c2541026527e85f47a13b11b3fe817baffc362ab504015166efe89f6671fbc56`. Verified the complete streamed bytes, both development executable identities, package manifest and permissions, 16 KiB ELF alignment, Stockfish 19 and ONNX payload preservation, and the identical V1/2.0.1 signing certificate.
+- Fresh hardened verification passed 136 ordinary native tests, 15 Flutter tests, clean Flutter analysis, and six Android JVM tests. All three real development-engine tests passed. One concurrent Stockfish 19 ponder test timed out; an unchanged serial rerun passed all three real 19 tests.
+- Latest independent run 47550365235 and direct-instrumentation visual run 47550365186 are pending. Reconcile the logs and any actual screenshots before marking device visual verification complete.

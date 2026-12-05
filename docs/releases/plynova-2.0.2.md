@@ -22,12 +22,12 @@ response latency on the Galaxy S24+.
 | Field | Value |
 | --- | --- |
 | File | `PlyNova-2.0.2-android-arm64.apk` |
-| Build source | `14eacd6b0c05f3958aefbe27497d47118951893c` |
+| Build source | `8e81c8dfdcccbafcede90a46b3e62bc317b18341` |
 | Android ID | `io.github.abdullahn521.chesspilotplus` |
 | Android version code | 4 |
-| APK size | 193,576,120 bytes |
+| APK size | 193,574,064 bytes |
 | ABI | `arm64-v8a` |
-| SHA-256 | `baf1088d34542dffc0311139b466ab838a50f7dcec4958ba103354d58a4ea7fe` |
+| SHA-256 | `c2541026527e85f47a13b11b3fe817baffc362ab504015166efe89f6671fbc56` |
 | Certificate SHA-256 | `8e4a604c83bbf71f12de4b4fd40aa406ad37cf7fee4d910c4c694f9c332d7b1f` |
 
 The APK signature verifies and the certificate matches the archived V1 and
@@ -36,10 +36,10 @@ permissions, sources and both NNUE assets passed verification. Both copies
 of the stable ARM64 engine and the packaged board detection assets match V1.
 The private download stream was checked against the local SHA-256.
 
-The fresh local checks passed 135 ordinary native Linux tests, six opt-in
+The fresh local checks passed 136 ordinary native Linux tests, six opt-in
 real UCI checks across Stockfish 19 and development, all 15 Flutter tests,
 and six Android release JVM tests. Twelve opt-in native test cases were
-excluded from the ordinary workspace run. The [independent GitHub ARM64 workflow](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47548961247) also passed.
+excluded from the ordinary workspace run. The [previous independent ARM64 run](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47548961247) passed. Follow the [hardened source run](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47550365235) for the latest independent result.
 See the [engineering audit](../PLYNOVA_V2_AUDIT.md#plynova-202-corrective-release)
 for the benchmark results and remaining validation.
 
