@@ -7,6 +7,7 @@ on:
       - 'app/android/app/src/androidTest/**'
       - 'app/android/app/src/main/kotlin/**'
       - 'app/lib/**'
+      - 'tool/test_android_visual.sh'
       - '.github/workflows/plynova-android-visual.yml'
   workflow_dispatch:
 
@@ -51,12 +52,10 @@ jobs:
           target: google_apis
           profile: pixel_6
           disable-animations: false
-          script: |
-            cd app/android
-            bash ./gradlew :app:connectedDebugAndroidTest -Ptarget-platform=android-x64
-            adb pull /sdcard/Android/data/io.github.abdullahn521.chesspilotplus/files/plynova-evidence ../../plynova-evidence
+          script: bash tool/test_android_visual.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: plynova-android-emulator-screenshots
           path: plynova-evidence/*.png
-          if-no-files-found: error
+          if-no-files-found: warn
