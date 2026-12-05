@@ -532,6 +532,9 @@ impl Session {
         if let (Value::Object(values), Value::Object(extra)) = (&mut value, extra) {
             values.extend(extra);
         }
+        if let Some(storage) = &self.storage {
+            value["storage_status"] = json!(storage.status());
+        }
         if cfg!(target_os = "android") {
             value["snapshot_serial"] =
                 json!(self.snapshot_serial.fetch_add(1, Ordering::Relaxed) + 1);

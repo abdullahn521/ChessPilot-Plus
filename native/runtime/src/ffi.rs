@@ -120,6 +120,11 @@ pub fn request(value: Value) -> Result<Value, String> {
         "status" => {}
         "tablebase_take" => return Ok(json!({"job":session.take_intelligence()})),
         "tablebase_complete" => {
+            if let Some(reason) = value["transport_failure"].as_str().filter(|s| {
+                s.len() <= 64 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            }) {
+                log::info!(target:"intelligence","Cloud transport failed: {reason}; elapsed_ms={}", value["transport_ms"].as_u64().unwrap_or_default());
+            }
             session.complete_intelligence(
                 value["provider"].as_str().unwrap_or("syzygy"),
                 value["token"].as_u64().ok_or("Expected request token")?,

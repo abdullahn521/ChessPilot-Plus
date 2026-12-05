@@ -23,7 +23,9 @@ internal object CloudIntelligence {
         owner.execute {
             var status = 0
             var result: Any? = null
-            val provider = job.getString("provider")
+            val provider = job.optString("provider")
+            val started = SystemClock.elapsedRealtime()
+            var failure: String? = null
             try {
                 val position = job.getString("fen")
                 val endpoint = when (provider) {
@@ -63,20 +65,27 @@ internal object CloudIntelligence {
                             if (completed && output.size() <= 65_536 && SystemClock.elapsedRealtime() < deadline) {
                                 val body = output.toString(Charsets.UTF_8.name())
                                 result = if (provider == "chessdb") body else JSONObject(body)
+                            } else {
+                                failure = if (output.size() > 65_536) "oversized_response" else "deadline"
                             }
                         }
                     }
                 } finally {
                     connection.disconnect()
                 }
-            } catch (_: Exception) {
-                // Independent local search is the fallback for network and format failures.
+            } catch (error: Exception) {
+                failure = error.javaClass.simpleName
             } finally {
-                runCatching {
+                try {
                     PilotRuntime.commandFor(session, "tablebase_complete", JSONObject().put("token", job.getLong("token"))
-                        .put("provider", provider).put("status", status).put("response", result))
+                        .put("provider", provider).put("status", status).put("response", result)
+                        .put("transport_failure", failure)
+                        .put("transport_ms", SystemClock.elapsedRealtime() - started))
+                } catch (error: Exception) {
+                    android.util.Log.w("PlyNova", "Cloud completion failed: ${error.javaClass.simpleName}")
+                } finally {
+                    running.set(false)
                 }
-                running.set(false)
             }
         }
     }

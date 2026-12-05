@@ -127,3 +127,10 @@
 - Regression coverage now includes consensus over real capture data structures and mock inference, including duplicate identities and timestamps, static content, tolerable geometry jitter, excess geometry movement and actual piece changes. Added a host Android bridge test for unique source timestamps and identical pixels.
 - The first local ARM64 build stopped when the 4.9 GiB scratch mount filled up. Verified the preserved 2.0.2 checksum, removed only reproducible build outputs and host incremental objects, and resumed. Archived files under `dist/` were left intact.
 - Next action is to build and verify this checkpoint, run the production-model host fixtures and Flutter/Android suites, and inspect the new hosted visual and ARM64 runs. The physical Galaxy test and end-to-end MediaProjection acceptance remain open. Bullet Turbo remains suspended.
+
+### Storage, providers and release evidence
+
+- Native workspace regression passed after the inference guard correction and nanosecond capture changes. The real packaged ONNX reference test passed in 14.52 seconds, three real engine session tests passed, and Flutter analyzed cleanly with 14 tests passed and one skipped in the current Cloud configuration.
+- `storage.rs` preserves unreadable or unknown-schema private data, exposes an explicit state and flushes safely before replacement. `intelligence.rs` validates restored FEN, PV and score perspective. `CloudIntelligence.kt` exports only sanitized transport error classes and timing.
+- Added the system inventory, root-cause report, verification evidence and Galaxy acceptance checklist. The production Android MediaProjection test, representative held-out fixture gate, and Samsung acceptance remain outstanding. Do not relabel the candidate as stable or start Bullet Turbo before acceptance.
+- Next action is to rebuild, sign and independently verify the exact latest code checkpoint, record its APK SHA and archive certificate, verify the private route, then capture the hosted ARM64 and visual results.

@@ -766,6 +766,21 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
   }
 
   List<Widget> _settings() => [
+    if (state['storage_status'] == 'restore_failed' ||
+        state['storage_status'] == 'save_failed')
+      ListTile(
+        leading: const Icon(Icons.warning_amber_outlined),
+        title: Text(
+          state['storage_status'] == 'restore_failed'
+              ? 'Saved data could not be opened'
+              : 'Local changes could not be saved',
+        ),
+        subtitle: Text(
+          state['storage_status'] == 'restore_failed'
+              ? 'Existing files are preserved. Changes apply for this session.'
+              : 'Check available device storage before relying on new saves.',
+        ),
+      ),
     _panel(
       child: Column(
         children: [

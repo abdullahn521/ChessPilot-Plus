@@ -55,13 +55,7 @@ impl Intelligence {
             .flatten()
             .rev()
             .take(CACHE_SIZE)
-            .filter(|v| {
-                v["fen"].as_str().is_some_and(|s| s.len() <= 128)
-                    && matches!(
-                        v["source"].as_str(),
-                        Some("local" | "lichess_cloud" | "chessdb")
-                    )
-            })
+            .filter(|v| valid_cached_result(v))
             .cloned()
             .collect::<Vec<_>>()
             .into_iter()
@@ -208,6 +202,54 @@ impl Intelligence {
     }
 }
 
+fn valid_cached_result(entry: &Value) -> bool {
+    let Some(fen) = entry["fen"].as_str().filter(|fen| fen.len() <= 128) else {
+        return false;
+    };
+    if crate::engine::validate_fen(fen).is_err() || Board::from_str(fen).is_err() {
+        return false;
+    }
+    let Some(pv) = entry["pv"].as_array().filter(|line| line.len() <= 128) else {
+        return false;
+    };
+    let moves: Option<Vec<_>> = pv.iter().map(Value::as_str).collect();
+    let Some(moves) = moves else {
+        return false;
+    };
+    let kind = entry["score"]["kind"].as_str();
+    let perspective = entry["score"]["perspective"].as_str();
+    let value = entry["score"]["value"].as_i64();
+    let ordinary_score = match kind {
+        Some("cp") => value.is_some_and(|v| (-31_999..=31_999).contains(&v)),
+        Some("mate") => value.is_some_and(|v| (-999..=999).contains(&v)),
+        _ => false,
+    };
+    let depth = entry["depth"].as_u64();
+    match entry["source"].as_str() {
+        Some("local") => {
+            let engine = &entry["engine"];
+            (engine.is_null() || engine.as_str().is_some_and(|name| name.len() <= 128))
+                && depth.is_some_and(|d| d <= 1000)
+                && (ordinary_score || entry["score"].is_null())
+                && (moves.is_empty() || legal_line(fen, moves.into_iter()).is_some())
+        }
+        Some("lichess_cloud") => {
+            ordinary_score
+                && perspective == Some("white")
+                && depth.is_some_and(|d| (1..=1000).contains(&d))
+                && legal_line(fen, moves.into_iter()).is_some()
+        }
+        Some("chessdb") => {
+            kind == Some("database")
+                && perspective == Some("side_to_move")
+                && value.is_some_and(|v| i32::try_from(v).is_ok())
+                && depth.is_some_and(|d| u32::try_from(d).is_ok())
+                && legal_line(fen, moves.into_iter()).is_some()
+        }
+        _ => false,
+    }
+}
+
 fn legal_line(fen: &str, moves: impl Iterator<Item = impl AsRef<str>>) -> Option<Vec<String>> {
     let mut board = Board::from_str(fen).ok()?;
     let mut line = Vec::new();
@@ -284,6 +326,21 @@ mod tests {
         assert_eq!(cloud.snapshot()["results"][0]["cached"], true);
         cloud.configure(false);
         assert_eq!(cloud.snapshot()["results"], json!([]));
+    }
+
+    #[test]
+    fn cache_restore_retains_engine_identity_and_rejects_illegal_data() {
+        let mut cloud = Intelligence::default();
+        cloud.restore(&json!([
+            {"source":"local","fen":INITIAL,"engine":"Stockfish 19","depth":17,"score":null,"pv":["e2e4"]},
+            {"source":"lichess_cloud","fen":INITIAL,"depth":22,
+              "score":{"kind":"cp","value":15,"perspective":"white"},"pv":["e2e5"]},
+            {"source":"local","fen":"secret","engine":"Stockfish 19","depth":17,"score":null,"pv":[]}
+        ]));
+        cloud.begin(2, INITIAL, false);
+        assert_eq!(cloud.saved.len(), 1);
+        assert_eq!(cloud.snapshot()["results"][0]["engine"], "Stockfish 19");
+        assert_eq!(cloud.snapshot()["results"][0]["cached"], true);
     }
 
     #[test]
