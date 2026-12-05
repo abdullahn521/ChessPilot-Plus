@@ -31,3 +31,14 @@ native sequence through the synchronous frame copy. The consumer still checks
 capture epoch and overlay revision. Reattaching the capture surface on a static
 screen remains device dependent. The diagnostics now capture the timing needed
 to investigate remaining buffer failures.
+
+## Decisions challenged against regression evidence
+
+| Decision | Alternative evaluated and trade-off |
+| --- | --- |
+| Hold a stable midgame for explicit review | More automatic retries cannot provide missing turn and historical rights. Globally treating a stable placement as authoritative would accept the wrong board in the labelled Unicode-piece probe. Review displays the actual observed squares and then requires fresh matching frames. |
+| Keep the original detector cutoff and geometry tolerances | A lower model cutoff could increase recall and introduce conflicting detections. Looser frame geometry could accept a moving or different board. The measured examples support clearer classification and further model qualification. |
+| Retain full-frame ambiguity and keep refinement bounded | Choosing the first candidate can attach a scan to the wrong board. Rejecting every repeated candidate before refinement bypassed the existing inference-limit test. Distinct candidate geometry is rejected early and coincident candidates still face the inference cap. |
+| Retain confirmed history and validate the entire proposal | Clearing or mutating history before validation leaves an erroneous confirmation visible to both interfaces. Explicit rejection preserves the confirmed state and requires a user decision. |
+| Keep exclusive persistent logging and an in-memory fallback | Removing locking would expose rotations to concurrent writers. Android flock keeps ownership on a retained file descriptor, with the original OS error available when persistence fails. |
+| Require real Android capture evidence separately | Injected pixels can verify mapping, retry and legality contracts. They cannot validate when Samsung ImageReader returns a new static buffer. The production instrumentation uses system consent and the same native capture and recognition path. |
