@@ -28,6 +28,7 @@ static DESKTOP_INPUT_OWNER: Mutex<()> = Mutex::new(());
 
 struct State {
     settings: Settings,
+    castling_preferences: (bool, bool),
     game: GameState,
     busy: bool,
     operation: Option<&'static str>,
@@ -45,8 +46,10 @@ struct State {
 }
 impl Default for State {
     fn default() -> Self {
+        let settings = Settings::default();
         Self {
-            settings: Settings::default(),
+            castling_preferences: (settings.kingside, settings.queenside),
+            settings,
             game: GameState::default(),
             busy: false,
             operation: None,
@@ -105,6 +108,16 @@ fn known_position(state: &State) -> Option<KnownPosition> {
         geometry: state.game.geometry?,
         source: state.confirmed_source?,
     })
+}
+fn clear_game(state: &mut State, color: Option<Color>) {
+    state.game = GameState {
+        color_indicator: color,
+        move_mode: state.settings.move_mode,
+        ..GameState::default()
+    };
+    state.game_result = None;
+    state.history_valid = false;
+    state.confirmed_source = None;
 }
 fn sync_castling(state: &mut State) {
     if let Some(color) = state.game.color_indicator {
@@ -202,6 +215,7 @@ impl Session {
             return Err("Session is closed".into());
         }
         let mut settings = s.settings.clone();
+        let mut castling_preferences = s.castling_preferences;
         let mut color = s.game.color_indicator;
         if let Some(value) = args.get("depth") {
             settings.depth = value
@@ -225,9 +239,11 @@ impl Session {
         }
         if let Some(value) = args.get("kingside") {
             settings.kingside = value.as_bool().ok_or("Expected kingside boolean")?;
+            castling_preferences.0 = settings.kingside;
         }
         if let Some(value) = args.get("queenside") {
             settings.queenside = value.as_bool().ok_or("Expected queenside boolean")?;
+            castling_preferences.1 = settings.queenside;
         }
         if let Some(value) = args.get("color") {
             color = if value.is_null() {
@@ -254,14 +270,10 @@ impl Session {
             s.analysis = None;
         }
         if color != s.game.color_indicator {
-            s.game_result = None;
-            s.game.last_fen.clear();
-            s.game.last_fen_by_color = [None, None];
-            s.game.geometry = None;
-            s.history_valid = false;
-            s.confirmed_source = None;
+            clear_game(&mut s, color);
         }
         s.settings = settings;
+        s.castling_preferences = castling_preferences;
         s.error = None;
         s.game.color_indicator = color;
         sync_castling(&mut s);
@@ -276,6 +288,37 @@ impl Session {
         }
         Ok(())
     }
+    pub fn new_game(&self, args: &Value) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        if self.closed.load(Ordering::Acquire) {
+            return Err("Session is closed".into());
+        }
+        let color = match args.get("color") {
+            None => state.game.color_indicator,
+            Some(Value::Null) => None,
+            Some(Value::String(color)) if color == "w" => Some(Color::White),
+            Some(Value::String(color)) if color == "b" => Some(Color::Black),
+            _ => return Err("Expected color w, b or null".into()),
+        };
+        if state.busy || state.input_in_flight {
+            return Err("Stop the current operation and wait before starting a new game".into());
+        }
+        #[cfg(target_os = "android")]
+        crate::android::bridge().reset_game()?;
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        clear_game(&mut state, color);
+        (state.settings.kingside, state.settings.queenside) = state.castling_preferences;
+        state.analysis = None;
+        state.error = None;
+        state.auto_mode = false;
+        state.status = if color.is_some() {
+            "New game ready"
+        } else {
+            "Choose your color"
+        }
+        .into();
+        Ok(())
+    }
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         #[cfg(target_os = "android")]
@@ -283,6 +326,9 @@ impl Session {
     }
     pub fn stop(&self) {
         let mut s = lock(&self.state);
+        self.stop_locked(&mut s);
+    }
+    fn stop_locked(&self, s: &mut State) {
         self.cancel();
         self.generation.fetch_add(1, Ordering::AcqRel);
         s.auto_mode = false;
@@ -293,8 +339,8 @@ impl Session {
     }
     pub fn capture_lost(&self, reason: &str) {
         log::warn!(target:"capture","Capture lost: {reason}");
-        self.stop();
         let mut s = lock(&self.state);
+        self.stop_locked(&mut s);
         s.capture_ready = false;
         s.history_valid = false;
         s.status = "Capture stopped; reconnect to continue".into();
@@ -314,6 +360,17 @@ impl Session {
             }
             if state.busy {
                 return Err("A native operation is already running".into());
+            }
+            if matches!(operation, "play" | "auto") {
+                if !state.engine_ready || !state.capture_ready {
+                    return Err("Initialize the engine and board capture first".into());
+                }
+                if state.game_result.is_some() {
+                    return Err("This game is over. Choose New game to play again".into());
+                }
+                if state.game.color_indicator.is_none() {
+                    return Err("Choose your color first".into());
+                }
             }
             state.busy = true;
             state.auto_mode = operation == "auto";
@@ -343,7 +400,7 @@ impl Session {
                         state.status = error.clone();
                         state.error = Some(error);
                     }
-                } else {
+                } else if state.status == "Stopping..." || state.error.is_none() {
                     state.status = "Stopped".into();
                 }
                 state.busy = false;
@@ -578,18 +635,6 @@ impl Session {
         }
         #[cfg(any(windows, target_os = "linux", target_os = "android"))]
         {
-            {
-                let state = lock(&self.state);
-                if !state.engine_ready || !state.capture_ready {
-                    return Err("Initialize the engine and board capture first".into());
-                }
-                if state.game_result.is_some() {
-                    return Err("This game is over. Choose New game to play again".into());
-                }
-                if state.game.color_indicator.is_none() {
-                    return Err("Choose your color first".into());
-                }
-            }
             self.launch(
                 if automatic { "auto" } else { "play" },
                 move |session, id| {
@@ -861,11 +906,122 @@ mod tests {
                 session.configure(&json!({"depth":16})).unwrap();
                 assert_eq!(session.snapshot()["game_result"], json!(expected));
             }
-            session.configure(&json!({"color":null})).unwrap();
+            session.new_game(&json!({})).unwrap();
             assert_eq!(session.snapshot()["game_result"], Value::Null);
             assert_eq!(session.snapshot()["confirmed_fen"], Value::Null);
+            assert_eq!(session.snapshot()["color"], "w");
             assert_eq!(session.snapshot()["engine_ready"], true);
             assert_eq!(session.snapshot()["capture_ready"], true);
+        }
+    }
+    #[test]
+    fn repeated_reset_clears_game_history_and_keeps_user_castling_preferences() {
+        for (side, next) in [("w", "b"), ("b", "w")] {
+            let session = Session::default();
+            session
+                .configure(&json!({
+                    "color":side,"depth":19,"delay":0.6,"mode":"click","kingside":true
+                }))
+                .unwrap();
+            let position = KnownPosition {
+                fen: "r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1".into(),
+                geometry: chesspilot_core::board::BoardGeometry::new(0., 0., 80.).unwrap(),
+                source: CaptureBounds {
+                    x: 0,
+                    y: 0,
+                    width: 800,
+                    height: 800,
+                },
+            };
+            let before;
+            {
+                let mut state = lock(&session.state);
+                confirm(&mut state, position.clone()).unwrap();
+                state.game.last_fen_by_color[1] = Some("old Black position".into());
+                state.error = Some("Board detection failed".into());
+                state.auto_mode = true;
+                state.analysis = Some(Analysis {
+                    best_move: None,
+                    updated_fen: None,
+                    depth: 10,
+                    score: None,
+                    stopped: false,
+                });
+                before = session.generation.load(Ordering::Acquire);
+            }
+            assert_eq!(session.snapshot()["kingside"], false);
+            for args in [json!({}), json!({"color":side}), json!({"color":next})] {
+                session.new_game(&args).unwrap();
+                session
+                    .progress(before, 19, Progress::Observed(position.clone()))
+                    .unwrap();
+                let next_state = session.snapshot();
+                assert_eq!(
+                    next_state["color"],
+                    args.get("color").cloned().unwrap_or(json!(side))
+                );
+                assert_eq!(next_state["depth"], 19);
+                assert_eq!(next_state["delay"], 0.6);
+                assert_eq!(next_state["mode"], "click");
+                assert_eq!(next_state["kingside"], true);
+                assert_eq!(next_state["queenside"], false);
+                for field in [
+                    "confirmed_fen",
+                    "analysis",
+                    "error",
+                    "game_result",
+                    "operation",
+                ] {
+                    assert!(next_state[field].is_null(), "{field}");
+                }
+                for field in ["busy", "auto_mode", "engine_ready", "capture_ready"] {
+                    assert_eq!(next_state[field], false, "{field}");
+                }
+                let state = lock(&session.state);
+                assert_eq!(state.game.last_fen_by_color, [None, None]);
+                assert!(state.game.geometry.is_none());
+                assert!(state.confirmed_source.is_none());
+                assert!(!state.history_valid);
+            }
+        }
+    }
+    #[test]
+    fn reset_waits_for_stopped_workers_and_preserves_a_concurrent_capture_loss() {
+        for operation in ["auto", "analyze", "initialize_capture"] {
+            let session = Arc::new(Session::default());
+            let (release, gate) = std::sync::mpsc::channel();
+            {
+                let mut state = lock(&session.state);
+                state.engine_ready = true;
+                state.capture_ready = true;
+                state.game.color_indicator = Some(Color::White);
+            }
+            session
+                .launch(operation, move |session, generation| {
+                    gate.recv_timeout(Duration::from_secs(2)).unwrap();
+                    session.progress(generation, 18, Progress::Terminal)?;
+                    Err("Old operation finished".into())
+                })
+                .unwrap();
+            assert!(session.new_game(&json!({"color":"b"})).is_err());
+            assert_eq!(session.snapshot()["color"], "w");
+            session.stop();
+            assert!(session.new_game(&json!({})).is_err());
+            assert!(session.play(&json!({})).is_err());
+            session.capture_lost("Lost display");
+            release.send(()).unwrap();
+            lock(&session.worker).take().unwrap().join().unwrap();
+            let stopped = session.snapshot();
+            assert_eq!(stopped["error"], "Lost display");
+            assert_eq!(stopped["status"], "Capture stopped; reconnect to continue");
+            assert!(stopped["game_result"].is_null());
+            session.new_game(&json!({"color":"b"})).unwrap();
+            assert_eq!(session.snapshot()["capture_ready"], false);
+            assert_eq!(session.snapshot()["engine_ready"], true);
+            assert_eq!(session.snapshot()["auto_mode"], false);
+            assert!(session.play(&json!({})).is_err());
+            session.close();
+            assert!(session.new_game(&json!({})).is_err());
         }
     }
     #[test]

@@ -9,6 +9,28 @@ use std::{
 };
 
 #[test]
+fn new_game_keeps_the_session_and_rejects_invalid_side_transactionally() {
+    let opened = request(json!({"command":"open"})).unwrap();
+    let id = opened["session"].as_u64().unwrap();
+    let black = request(json!({"command":"new_game","session":id,"color":"b"})).unwrap();
+    assert_eq!(black["session"], id);
+    assert_eq!(black["state"]["color"], "b");
+    for invalid in [json!("white"), json!(2), json!(true), json!([])] {
+        assert!(request(json!({"command":"new_game","session":id,"color":invalid})).is_err());
+        assert_eq!(
+            request(json!({"command":"status","session":id})).unwrap(),
+            black
+        );
+    }
+    let reset = request(json!({"command":"new_game","session":id})).unwrap();
+    assert_eq!(reset["session"], id);
+    assert_eq!(reset["state"]["color"], "b");
+    assert_eq!(reset["state"]["auto_mode"], false);
+    request(json!({"command":"close","session":id})).unwrap();
+    assert!(request(json!({"command":"new_game","session":id})).is_err());
+}
+
+#[test]
 fn settings_are_transactional_and_sessions_are_isolated() {
     let first = request(json!({"command":"open"})).unwrap();
     let a = first["session"].as_u64().unwrap();

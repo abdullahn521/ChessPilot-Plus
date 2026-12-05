@@ -122,12 +122,36 @@ fn stopped_dispatched_gesture_keeps_ownership_until_late_callback() {
         Err(InputError::Cancelled { dispatched: true })
     );
     assert!(!bridge.gesture_current(epoch, a["id"].as_u64().unwrap()));
+    assert!(bridge.reset_game().is_err());
     let (_, mut next) = bridge.open().unwrap();
     assert!(matches!(
         next.tap(B, &AtomicBool::new(false)),
         Err(InputError::NotDispatched(_))
     ));
     bridge.complete(epoch, a["id"].as_u64().unwrap(), 0);
+    bridge.reset_game().unwrap();
+    assert!(bridge.take_frame_request(epoch));
+    bridge
+        .frame(
+            epoch,
+            RgbFrame::new(100, 100, vec![1; 30_000]).unwrap(),
+            Duration::from_millis(30),
+        )
+        .unwrap();
+    let (mut capture, _) = bridge.open().unwrap();
+    let fresh = bridge.clone();
+    let frames = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(20));
+        fresh
+            .frame(
+                epoch,
+                RgbFrame::new(100, 100, vec![2; 30_000]).unwrap(),
+                Duration::ZERO,
+            )
+            .unwrap();
+    });
+    assert_eq!(capture.capture().unwrap().image.pixels()[0], 2);
+    frames.join().unwrap();
     let job = thread::spawn(move || next.tap(B, &AtomicBool::new(false)));
     let b = action(&bridge, epoch);
     assert_ne!(a["id"], b["id"]);

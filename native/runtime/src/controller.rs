@@ -612,6 +612,17 @@ pub fn play(
         progress,
     )
 }
+
+const STARTING_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+fn untracked_fen(fen: &str, color: Color, android: bool) -> Result<String, PlayError> {
+    if !android {
+        return update_fen_castling_rights(color, true, true, fen).map_err(PlayError::Detection);
+    }
+    // A screenshot of an ongoing game cannot establish whether a king or rook has moved.
+    Ok(format!("{} {} - - 0 1", placement(fen), color.fen()))
+}
+
 pub fn play_position(
     source: &mut impl BoardSource,
     input: &mut impl Automation,
@@ -625,6 +636,22 @@ pub fn play_position(
         color,
         known_position,
     } = request;
+    let android = cfg!(target_os = "android");
+    let initial = if android && known_position.is_none() {
+        progress(Progress::Status("Analyzing board..."));
+        Some(observe(source, input, color, cancelled)?)
+    } else {
+        None
+    };
+    let starting_position = initial
+        .as_ref()
+        .filter(|position| placement(&position.board.fen) == placement(STARTING_FEN))
+        .map(|position| KnownPosition {
+            fen: STARTING_FEN.into(),
+            geometry: position.board.geometry,
+            source: position.source,
+        });
+    let known_position = known_position.or(starting_position.as_ref());
     let reconciled = if let Some(known) =
         known_position.filter(|known| known.fen.split_whitespace().nth(1) != Some(color.fen()))
     {
@@ -664,9 +691,12 @@ pub fn play_position(
     } else {
         None
     };
+    let original = match (initial, &reconciled) {
+        (Some(position), None) => position,
+        _ => observe(source, input, color, cancelled)?,
+    };
     let known_position = reconciled.as_ref().or(known_position);
     progress(Progress::Status("Analyzing board..."));
-    let original = observe(source, input, color, cancelled)?;
     let canonical_fen = if let Some(known) = known_position {
         validate_known(known, &original)?;
         if placement(&known.fen) != placement(&original.board.fen) {
@@ -678,8 +708,7 @@ pub fn play_position(
         }
         known.fen.clone()
     } else {
-        update_fen_castling_rights(color, true, true, &original.board.fen)
-            .map_err(PlayError::Detection)?
+        untracked_fen(&original.board.fen, color, android)?
     };
     let fen = {
         let mut fields: Vec<_> = canonical_fen.split_whitespace().collect();

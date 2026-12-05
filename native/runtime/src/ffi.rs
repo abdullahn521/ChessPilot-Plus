@@ -82,6 +82,7 @@ pub fn request(value: Value) -> Result<Value, String> {
     match command {
         "status" => {}
         "configure" => session.configure(&value)?,
+        "new_game" => session.new_game(&value)?,
         "initialize_engine" => session.initialize_engine(&value)?,
         "initialize" => session.initialize(&value, true)?,
         "initialize_capture" => session.initialize_capture(&value)?,

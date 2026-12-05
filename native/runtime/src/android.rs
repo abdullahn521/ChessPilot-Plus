@@ -121,7 +121,7 @@ struct State {
     cancellations: u64,
     frame_requested: bool,
     overlay: Option<[i32; 4]>,
-    overlay_changed: Option<Instant>,
+    frame_not_before: Option<Instant>,
     overlay_revision: u64,
     error: Option<String>,
 }
@@ -135,6 +135,23 @@ pub fn bridge() -> &'static Arc<Bridge> {
     BRIDGE.get_or_init(|| Arc::new(Bridge::default()))
 }
 impl Bridge {
+    pub fn reset_game(&self) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Android bridge unavailable")?;
+        if state
+            .action
+            .as_ref()
+            .is_some_and(|action| action.sent && action.outcome.is_none())
+        {
+            return Err("Waiting for the previous Android gesture to finish".into());
+        }
+        state.frame_not_before = Some(Instant::now());
+        state.frame = None;
+        state.frame_requested = state.size.is_some() && state.input;
+        Ok(())
+    }
     pub fn cancel_pending(&self) {
         if let Ok(mut s) = self.state.lock() {
             s.cancellations = s.cancellations.wrapping_add(1);
@@ -162,7 +179,7 @@ impl Bridge {
         s.action = None;
         s.error = None;
         s.overlay = None;
-        s.overlay_changed = None;
+        s.frame_not_before = None;
         s.frame_requested = false;
         self.changed.notify_all();
         Ok(s.epoch)
@@ -198,7 +215,7 @@ impl Bridge {
             return Err("Android capture generation or dimensions changed".into());
         }
         let at = Instant::now().checked_sub(age).ok_or("Invalid frame age")?;
-        if s.overlay_changed.is_some_and(|changed| at < changed) {
+        if s.frame_not_before.is_some_and(|cutoff| at < cutoff) {
             return Ok(());
         }
         if let Some(rect) = s.overlay {
@@ -232,7 +249,7 @@ impl Bridge {
         if s.overlay != rect {
             s.overlay_revision = s.overlay_revision.wrapping_add(1);
             s.overlay = rect;
-            s.overlay_changed = Some(Instant::now());
+            s.frame_not_before = Some(Instant::now());
             s.frame = None;
             s.frame_requested = true;
             self.changed.notify_all();
@@ -404,9 +421,7 @@ impl Bridge {
                 .map(|a| a.sent)
                 .unwrap_or(true);
             if let Err(e) = Self::check(&s, epoch) {
-                if let Some(a) = s.action.as_mut().filter(|a| a.id == id) {
-                    a.abandoned = true;
-                }
+                Self::abandon_action(&mut s, id);
                 return Err(if sent {
                     InputError::Uncertain(e)
                 } else {
@@ -415,13 +430,7 @@ impl Bridge {
             }
             let stopped = cancelled.load(Ordering::Acquire) || s.cancellations != cancellation;
             if stopped || Instant::now() >= deadline {
-                if sent {
-                    if let Some(action) = s.action.as_mut().filter(|a| a.id == id) {
-                        action.abandoned = true;
-                    }
-                } else {
-                    s.action = None;
-                }
+                Self::abandon_action(&mut s, id);
                 return if stopped {
                     Err(InputError::Cancelled { dispatched: sent })
                 } else if sent {
@@ -454,6 +463,15 @@ impl Bridge {
                 .wait_timeout(s, Duration::from_millis(10))
                 .map_err(|_| InputError::Uncertain("Android bridge unavailable".into()))?
                 .0;
+        }
+    }
+    fn abandon_action(state: &mut State, id: u64) {
+        if let Some(action) = state.action.as_mut().filter(|action| action.id == id) {
+            if action.sent && action.outcome.is_none() {
+                action.abandoned = true;
+            } else {
+                state.action = None;
+            }
         }
     }
 }
