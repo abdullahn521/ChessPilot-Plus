@@ -36,7 +36,7 @@ class MainActivity : FlutterActivity() {
                         result.success(PilotRuntime.requestFor(request.getLong("session"), request.getString("command"), request))
                     }
                     "status" -> {
-                        if (PilotRuntime.dashboardVisible) CloudTablebase.poll()
+                        if (PilotRuntime.dashboardVisible) CloudIntelligence.poll()
                         result.success(PilotRuntime.status())
                     }
                     "shareLogs" -> {

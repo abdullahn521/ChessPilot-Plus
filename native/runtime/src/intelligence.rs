@@ -1,0 +1,290 @@
+//! Position-bound supplemental analysis. The engine never depends on this mailbox.
+use chess::{Board, ChessMove, MoveGen};
+use serde_json::{json, Value};
+use std::{
+    collections::VecDeque,
+    str::FromStr,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
+
+const CACHE_SIZE: usize = 48;
+const PROVIDERS: [&str; 2] = ["lichess_cloud", "chessdb"];
+const TIMEOUT: Duration = Duration::from_secs(6);
+static TOKEN: AtomicU64 = AtomicU64::new(1);
+
+struct Job {
+    token: u64,
+    provider: usize,
+    position: String,
+    generation: u64,
+    started: Instant,
+}
+
+#[derive(Default)]
+pub struct Intelligence {
+    pub consent: bool,
+    review: Option<(u64, String)>,
+    next: usize,
+    active: Option<Job>,
+    backoff: [Option<Instant>; 2],
+    states: [Option<&'static str>; 2],
+    saved: VecDeque<Value>,
+    visible: Vec<Value>,
+}
+
+impl Intelligence {
+    pub fn clear_position(&mut self) {
+        self.review = None;
+        self.active = None;
+        self.states = [None; 2];
+        self.visible.clear();
+    }
+
+    pub fn configure(&mut self, consent: bool) {
+        self.consent = consent;
+        if !consent {
+            self.clear_position();
+        }
+    }
+
+    pub fn restore(&mut self, cache: &Value) {
+        self.saved = cache
+            .as_array()
+            .into_iter()
+            .flatten()
+            .rev()
+            .take(CACHE_SIZE)
+            .filter(|v| {
+                v["fen"].as_str().is_some_and(|s| s.len() <= 128)
+                    && matches!(
+                        v["source"].as_str(),
+                        Some("local" | "lichess_cloud" | "chessdb")
+                    )
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+    }
+
+    pub fn saved(&self) -> &VecDeque<Value> {
+        &self.saved
+    }
+
+    pub fn clear_cache(&mut self) {
+        self.saved.clear();
+        self.clear_position();
+    }
+
+    pub fn begin(&mut self, generation: u64, fen: &str, remote_allowed: bool) {
+        self.clear_position();
+        if fen.len() > 128 || Board::from_str(fen).is_err() {
+            return;
+        }
+        self.visible = self
+            .saved
+            .iter()
+            .filter(|v| {
+                v["fen"] == fen && (v["source"] == "local" || self.consent && remote_allowed)
+            })
+            .cloned()
+            .map(|mut row| {
+                row["cached"] = json!(true);
+                row
+            })
+            .collect();
+        if self.consent && remote_allowed {
+            self.review = Some((generation, fen.into()));
+            self.next = 0;
+        }
+    }
+
+    pub fn snapshot(&self) -> Value {
+        json!({"enabled":self.consent,"results":self.visible,
+            "lichess_cloud":self.states[0],"chessdb":self.states[1],
+            "cache_entries":self.saved.len()})
+    }
+
+    pub fn take(&mut self, generation: u64) -> Value {
+        let now = Instant::now();
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|j| j.started.elapsed() >= TIMEOUT)
+        {
+            self.states[self.active.take().unwrap().provider] = Some("unavailable");
+        }
+        let Some((owner, position)) = &self.review else {
+            return Value::Null;
+        };
+        if self.active.is_some() || *owner != generation {
+            return Value::Null;
+        }
+        while self.next < PROVIDERS.len() {
+            let provider = self.next;
+            self.next += 1;
+            if self
+                .visible
+                .iter()
+                .any(|v| v["source"] == PROVIDERS[provider])
+            {
+                self.states[provider] = Some("cached");
+                continue;
+            }
+            if self.backoff[provider].is_some_and(|end| end > now) {
+                self.states[provider] = Some("rate_limited");
+                continue;
+            }
+            let token = TOKEN.fetch_add(1, Ordering::Relaxed);
+            self.active = Some(Job {
+                token,
+                provider,
+                position: position.clone(),
+                generation,
+                started: now,
+            });
+            self.states[provider] = Some("requesting");
+            self.backoff[provider] = Some(now + Duration::from_secs(2));
+            return json!({"provider":PROVIDERS[provider],"token":token,"fen":position});
+        }
+        Value::Null
+    }
+
+    pub fn finish(
+        &mut self,
+        generation: u64,
+        source: &str,
+        token: u64,
+        status: u64,
+        data: &Value,
+    ) -> bool {
+        let Some(job) = &self.active else {
+            return false;
+        };
+        if !self.consent
+            || job.generation != generation
+            || job.token != token
+            || source != PROVIDERS[job.provider]
+        {
+            return false;
+        }
+        let job = self.active.take().unwrap();
+        if status == 429 {
+            self.backoff[job.provider] = Some(Instant::now() + Duration::from_secs(60));
+            self.states[job.provider] = Some("rate_limited");
+            return false;
+        }
+        let result = (status == 200 && job.started.elapsed() < TIMEOUT)
+            .then(|| validate(source, &job.position, data))
+            .flatten();
+        self.states[job.provider] = Some(if result.is_some() {
+            "available"
+        } else {
+            "unavailable"
+        });
+        if let Some(mut result) = result {
+            result["source"] = json!(source);
+            result["fen"] = json!(job.position);
+            self.visible.push(result.clone());
+            self.cache(result);
+            return true;
+        }
+        false
+    }
+
+    pub fn cache(&mut self, entry: Value) {
+        self.saved
+            .retain(|old| old["source"] != entry["source"] || old["fen"] != entry["fen"]);
+        self.saved.push_back(entry);
+        if self.saved.len() > CACHE_SIZE {
+            self.saved.pop_front();
+        }
+    }
+}
+
+fn legal_line(fen: &str, moves: impl Iterator<Item = impl AsRef<str>>) -> Option<Vec<String>> {
+    let mut board = Board::from_str(fen).ok()?;
+    let mut line = Vec::new();
+    for (i, mv) in moves.enumerate() {
+        let value = mv.as_ref();
+        if i >= 128 || !(4..=5).contains(&value.len()) || !value.is_ascii() {
+            return None;
+        }
+        let mv = ChessMove::from_str(value).ok()?;
+        if !MoveGen::new_legal(&board).any(|candidate| candidate == mv) {
+            return None;
+        }
+        board = board.make_move_new(mv);
+        if i < 12 {
+            line.push(value.to_owned());
+        }
+    }
+    (!line.is_empty()).then_some(line)
+}
+
+fn validate(provider: &str, fen: &str, data: &Value) -> Option<Value> {
+    if provider == "lichess_cloud" {
+        let returned = data["fen"].as_str()?;
+        if !returned
+            .split_ascii_whitespace()
+            .take(4)
+            .eq(fen.split_ascii_whitespace().take(4))
+        {
+            return None;
+        }
+        let pv = data["pvs"].get(0)?;
+        let line = legal_line(fen, pv["moves"].as_str()?.split_ascii_whitespace())?;
+        let score = if let Some(cp) = pv["cp"].as_i64().filter(|v| (-31_999..=31_999).contains(v)) {
+            json!({"kind":"cp","value":cp,"perspective":"white"})
+        } else {
+            let mate = pv["mate"].as_i64().filter(|v| (-999..=999).contains(v))?;
+            json!({"kind":"mate","value":mate,"perspective":"white"})
+        };
+        let depth = data["depth"].as_u64().filter(|v| (1..=1000).contains(v))?;
+        Some(json!({"pv":line,"score":score,"depth":depth}))
+    } else {
+        let text = data.as_str()?.trim_end_matches('\0');
+        let (score, rest) = text.strip_prefix("score:")?.split_once(",depth:")?;
+        let (depth, moves) = rest.split_once(",pv:")?;
+        let score: i32 = score.parse().ok()?;
+        let depth: u32 = depth.parse().ok()?;
+        let line = legal_line(fen, moves.split('|'))?;
+        Some(json!({"pv":line,"depth":depth,
+            "score":{"kind":"database","value":score,"perspective":"side_to_move"}}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recognition::INITIAL;
+
+    #[test]
+    fn binds_to_review_and_drops_results_after_consent_or_position_changes() {
+        let mut cloud = Intelligence::default();
+        cloud.begin(1, INITIAL, true);
+        assert!(cloud.take(1).is_null());
+        cloud.configure(true);
+        cloud.begin(2, INITIAL, true);
+        let job = cloud.take(2);
+        let token = job["token"].as_u64().unwrap();
+        let data = json!({"fen":INITIAL,"depth":20,"pvs":[{"moves":"e2e4 e7e5","cp":31}]});
+        assert!(!cloud.finish(1, "lichess_cloud", token, 200, &data));
+        assert!(cloud.finish(2, "lichess_cloud", token, 200, &data));
+        let job = cloud.take(2);
+        let token = job["token"].as_u64().unwrap();
+        cloud.begin(3, INITIAL, true);
+        assert!(!cloud.finish(3, "chessdb", token, 200, &json!("score:1,depth:7,pv:e2e4")));
+        assert_eq!(cloud.snapshot()["results"][0]["cached"], true);
+        cloud.configure(false);
+        assert_eq!(cloud.snapshot()["results"], json!([]));
+    }
+
+    #[test]
+    fn rejects_illegal_moves_and_accepts_the_database_wire_format() {
+        assert!(validate("chessdb", INITIAL, &json!("score:1,depth:7,pv:e2e5")).is_none());
+        assert!(validate("chessdb", INITIAL, &json!("score:1,depth:7,pv:e2e4|e7e5\0")).is_some());
+    }
+}

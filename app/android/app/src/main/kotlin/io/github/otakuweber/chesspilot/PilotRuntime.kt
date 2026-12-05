@@ -9,6 +9,7 @@ object PilotRuntime {
     @Volatile private var session: Long? = null
     @Volatile private var closing = false
     @Volatile var captureEpoch = 0L
+        private set
     @Volatile var platformError: String? = null
     @Volatile private var loggingError: String? = null
     @Volatile var dashboardVisible = false
@@ -16,11 +17,16 @@ object PilotRuntime {
     private var initialization = JSONObject()
     private var pending: PendingCommand? = null
 
-    internal data class BoardIdentity(val generation: Long, val capture: String, val position: String) {
+    internal data class BoardIdentity(
+        val generation: Long, val epoch: Long, val revision: Long, val position: String?,
+    ) {
         companion object {
             fun from(state: JSONObject): BoardIdentity? {
                 val capture = state.optJSONObject("capture_identity") ?: return null
-                return BoardIdentity(state.getLong("generation"), capture.toString(), state.optString("confirmed_fen", ""))
+                return BoardIdentity(
+                    state.getLong("generation"), capture.getLong("epoch"), capture.getLong("revision"),
+                    state.optString("confirmed_fen").takeUnless { state.isNull("confirmed_fen") },
+                )
             }
         }
     }
@@ -72,11 +78,16 @@ object PilotRuntime {
         return command(name, values)
     }
 
-    @Synchronized internal fun drainPending(state: JSONObject): Boolean {
+    @Synchronized internal fun drainPending(): Boolean {
         val work = pending ?: return false
+        if (work.session != sessionId()) {
+            pending = null
+            return true
+        }
+        val state = command("status").getJSONObject("state")
         if (state.optBoolean("busy")) return true
         pending = null
-        if (work.session == sessionId() && work.identity == BoardIdentity.from(state) &&
+        if (work.identity == BoardIdentity.from(state) &&
             state.optBoolean("capture_ready") && state.optBoolean("authorized_game")) {
             runCatching { command(work.name, work.values) }
                 .onFailure { android.util.Log.w("PlyNova", "Queued ${work.name}: ${it.message}") }
@@ -144,9 +155,11 @@ object PilotRuntime {
         values.put("command", name).put("session", id)
         return envelope(values)
     }
-    fun initializeCapture() {
-        val copy = synchronized(this) { JSONObject(initialization.toString()) }
-        command("initialize_capture", copy)
+    @Synchronized fun attachCapture(epoch: Long) {
+        check(sessionId() != null && captureEpoch == 0L) { "PlyNova cannot attach this capture" }
+        command("authorize_game")
+        captureEpoch = epoch
+        platformError = null
     }
     @Synchronized fun dashboard(visible: Boolean) {
         dashboardVisible=visible

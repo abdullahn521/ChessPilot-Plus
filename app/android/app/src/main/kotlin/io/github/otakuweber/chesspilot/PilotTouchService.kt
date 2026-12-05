@@ -28,8 +28,9 @@ class PilotTouchService : AccessibilityService() {
                     if (now-lastSnapshot>=250) {
                         val state = PilotRuntime.command("status").getJSONObject("state")
                         overlay?.update(state)
-                        if (state.optJSONObject("tablebase")?.optBoolean("enabled") == true) CloudTablebase.poll()
-                        val userActionPending = PilotRuntime.drainPending(state)
+                        if (state.optJSONObject("tablebase")?.optBoolean("enabled") == true ||
+                            state.optJSONObject("intelligence")?.optBoolean("enabled") == true) CloudIntelligence.poll()
+                        val userActionPending = PilotRuntime.drainPending()
                         if (!userActionPending && !manualScanPending &&
                             overlay?.inputReady() == true && state.optBoolean("auto_scan_available") &&
                             now - lastScan >= 3_000) {
@@ -72,7 +73,8 @@ class PilotTouchService : AccessibilityService() {
         check(epoch != 0L) { "Start sharing a permitted board first" }
         val session = checkNotNull(PilotRuntime.sessionId())
         val state = PilotRuntime.command("status").getJSONObject("state")
-        val generation = state.getLong("generation")
+        val identity = checkNotNull(PilotRuntime.BoardIdentity.from(state))
+        val restoreOverlay = PilotRuntime.dashboardVisible
         val token = delayedScanToken.incrementAndGet()
         manualScanPending = true
         handler.postDelayed({
@@ -82,7 +84,12 @@ class PilotTouchService : AccessibilityService() {
                 epoch == PilotRuntime.captureEpoch && !PilotRuntime.dashboardVisible &&
                 overlay?.inputReady() == true) {
                 val latest = PilotRuntime.commandFor(session, "status")?.getJSONObject("state")
-                if (latest?.getLong("generation") != generation) return@postDelayed
+                val active = latest?.let { PilotRuntime.BoardIdentity.from(it) }
+                val expected = if (restoreOverlay && active != null) identity.copy(revision = active.revision) else identity
+                if (active != expected) {
+                    android.widget.Toast.makeText(this, "Board changed. Try the scan again.", android.widget.Toast.LENGTH_SHORT).show()
+                    return@postDelayed
+                }
                 lastScan = android.os.SystemClock.uptimeMillis()
                 runCatching { PilotRuntime.action(if (calibrate) "calibrate_board" else "scan_board") }
                     .onFailure { android.widget.Toast.makeText(this, it.message, android.widget.Toast.LENGTH_SHORT).show() }

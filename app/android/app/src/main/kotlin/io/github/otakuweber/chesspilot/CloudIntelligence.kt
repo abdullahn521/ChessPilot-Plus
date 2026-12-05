@@ -8,7 +8,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 
-internal object CloudTablebase {
+internal object CloudIntelligence {
     private val owner = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
 
@@ -22,17 +22,28 @@ internal object CloudTablebase {
         }
         owner.execute {
             var status = 0
-            var result: JSONObject? = null
+            var result: Any? = null
+            val provider = job.getString("provider")
             try {
-                val url = Uri.parse("https://tablebase.lichess.ovh/standard").buildUpon()
-                    .appendQueryParameter("fen", job.getString("fen")).build()
+                val position = job.getString("fen")
+                val endpoint = when (provider) {
+                    "syzygy" -> Uri.parse("https://tablebase.lichess.ovh/standard").buildUpon()
+                        .appendQueryParameter("fen", position)
+                    "lichess_cloud" -> Uri.parse("https://lichess.org/api/cloud-eval").buildUpon()
+                        .appendQueryParameter("fen", position).appendQueryParameter("multiPv", "1")
+                    "chessdb" -> Uri.parse("https://www.chessdb.cn/cdb.php").buildUpon()
+                        .appendQueryParameter("action", "querypv").appendQueryParameter("learn", "0")
+                        .appendQueryParameter("board", position)
+                    else -> error("Unknown analysis provider")
+                }
+                val url = endpoint.build()
                 val connection = URL(url.toString()).openConnection() as HttpsURLConnection
                 try {
                     val deadline = SystemClock.elapsedRealtime() + 1_900
                     connection.connectTimeout = 1_200
                     connection.readTimeout = 1_200
                     connection.instanceFollowRedirects = false
-                    connection.setRequestProperty("Accept", "application/json")
+                    connection.setRequestProperty("Accept", if (provider == "chessdb") "text/plain, text/html" else "application/json")
                     connection.setRequestProperty("User-Agent", "PlyNova/2.0")
                     status = connection.responseCode
                     if (status == 200) {
@@ -50,7 +61,8 @@ internal object CloudTablebase {
                                 output.write(buffer, 0, count)
                             }
                             if (completed && output.size() <= 65_536 && SystemClock.elapsedRealtime() < deadline) {
-                                result = JSONObject(output.toString(Charsets.UTF_8.name()))
+                                val body = output.toString(Charsets.UTF_8.name())
+                                result = if (provider == "chessdb") body else JSONObject(body)
                             }
                         }
                     }
@@ -62,7 +74,7 @@ internal object CloudTablebase {
             } finally {
                 runCatching {
                     PilotRuntime.commandFor(session, "tablebase_complete", JSONObject().put("token", job.getLong("token"))
-                        .put("status", status).put("response", result))
+                        .put("provider", provider).put("status", status).put("response", result))
                 }
                 running.set(false)
             }

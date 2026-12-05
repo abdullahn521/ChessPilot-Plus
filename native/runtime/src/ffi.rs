@@ -107,9 +107,10 @@ pub fn request(value: Value) -> Result<Value, String> {
     }
     match command {
         "status" => {}
-        "tablebase_take" => return Ok(json!({"job":session.take_tablebase()})),
+        "tablebase_take" => return Ok(json!({"job":session.take_intelligence()})),
         "tablebase_complete" => {
-            session.complete_tablebase(
+            session.complete_intelligence(
+                value["provider"].as_str().unwrap_or("syzygy"),
                 value["token"].as_u64().ok_or("Expected request token")?,
                 value["status"].as_u64().unwrap_or(0),
                 &value["response"],
@@ -120,6 +121,7 @@ pub fn request(value: Value) -> Result<Value, String> {
         "game" => return session.game(value["id"].as_u64().ok_or("Expected game ID")?),
         "delete_game" => session.delete_game(value["id"].as_u64().ok_or("Expected game ID")?),
         "clear_history" => session.clear_history(),
+        "clear_analysis_cache" => session.clear_analysis_cache(),
         "configure" => session.configure(&value)?,
         "new_game" => session.new_game(&value)?,
         "authorize_game" => session.authorize_game()?,

@@ -6,6 +6,7 @@ use crate::{
     desktop::CaptureBounds,
     engine::{Analysis, EngineService, PonderStatus, Score, Timeouts},
     history::History,
+    intelligence::Intelligence,
     preferences::EnginePreferences,
     recognition::{ScanMode, ScanState},
     resources,
@@ -75,6 +76,7 @@ struct State {
     new_game_hint: bool,
     history: History,
     tablebase: Tablebase,
+    intelligence: Intelligence,
     game_lookup: bool,
 }
 impl Default for State {
@@ -124,6 +126,7 @@ impl Default for State {
             new_game_hint: false,
             history: History::default(),
             tablebase: Tablebase::default(),
+            intelligence: Intelligence::default(),
             game_lookup: false,
         }
     }
@@ -196,6 +199,7 @@ fn clear_game(state: &mut State, color: Option<Color>) {
     };
     state.game_result = None;
     state.new_game_hint = false;
+    state.intelligence.clear_position();
     state.search_identity = None;
     state.search_phase = None;
     state.timing = None;
@@ -352,6 +356,7 @@ impl Session {
                 }
                 let mut state = lock(&session.state);
                 state.history.restore(&data["history"]);
+                state.intelligence.restore(&data["analysis_cache"]);
                 state.calibration = serde_json::from_value(data["calibration"].clone())
                     .ok()
                     .filter(|(r, w, h): &Calibration| {
@@ -384,7 +389,9 @@ impl Session {
             preferences["auto_recognition"] = json!(state.auto_recognition);
             preferences["overlay_animations"] = json!(state.overlay_animations);
             preferences["overlay_contrast"] = json!(state.overlay_contrast);
-            storage.save(json!({"schema":1,"preferences":preferences,
+            preferences["cloud_tablebase"] = state.tablebase.snapshot()["enabled"].clone();
+            preferences["cloud_analysis"] = json!(state.intelligence.consent);
+            storage.save(json!({"schema":1,"preferences":preferences,"analysis_cache":state.intelligence.saved(),
                 "calibration":state.calibration,"history":state.history.list()}));
         }
     }
@@ -409,21 +416,36 @@ impl Session {
         self.save(&state);
     }
 
-    pub fn take_tablebase(&self) -> Value {
-        lock(&self.state)
-            .tablebase
-            .take(self.generation.load(Ordering::Acquire))
-    }
-    pub fn complete_tablebase(&self, token: u64, status: u64, response: &Value) {
+    pub fn clear_analysis_cache(&self) {
         let mut state = lock(&self.state);
-        let accepted = state.tablebase.finish(
-            token,
-            status,
-            response,
-            self.generation.load(Ordering::Acquire),
-        );
-        if accepted && state.game_lookup {
-            state.history.record_cloud_result();
+        state.intelligence.clear_cache();
+        self.save(&state);
+    }
+
+    pub fn take_intelligence(&self) -> Value {
+        let mut state = lock(&self.state);
+        let generation = self.generation.load(Ordering::Acquire);
+        let mut job = state.tablebase.take(generation);
+        if job.is_object() {
+            job["provider"] = json!("syzygy");
+            job
+        } else {
+            state.intelligence.take(generation)
+        }
+    }
+    pub fn complete_intelligence(&self, provider: &str, token: u64, status: u64, response: &Value) {
+        let mut state = lock(&self.state);
+        let generation = self.generation.load(Ordering::Acquire);
+        if provider == "syzygy" {
+            let accepted = state.tablebase.finish(token, status, response, generation);
+            if accepted && state.game_lookup {
+                state.history.record_cloud_result();
+            }
+        } else if state
+            .intelligence
+            .finish(generation, provider, token, status, response)
+        {
+            self.save(&state);
         }
     }
 
@@ -440,6 +462,7 @@ impl Session {
             "generation":self.generation.load(Ordering::Acquire),"error":s.error,"download":s.download});
         let extra = json!({
             "search":s.engine_preferences.snapshot(), "tablebase":s.tablebase.snapshot(),
+            "intelligence":s.intelligence.snapshot(),
             "authorized_game":s.authorized_game, "orientation":s.orientation.map(Color::fen),
             "bottom_convention":s.bottom_convention, "turn_confirmed":s.turn_confirmed,
             "manual_color":s.manual_color, "new_game_hint":s.new_game_hint,
@@ -480,6 +503,10 @@ impl Session {
         let cloud = args
             .get("cloud_tablebase")
             .map(|v| v.as_bool().ok_or("Expected cloud boolean"))
+            .transpose()?;
+        let cloud_analysis = args
+            .get("cloud_analysis")
+            .map(|v| v.as_bool().ok_or("Expected cloud consent boolean"))
             .transpose()?;
         let mut castling_preferences = s.castling_preferences;
         let mut color = s.game.color_indicator;
@@ -563,6 +590,7 @@ impl Session {
                 self.generation.fetch_add(1, Ordering::AcqRel);
                 self.cancel();
                 s.tablebase.clear_position();
+                s.intelligence.clear_position();
             }
             s.analysis = None;
         }
@@ -598,6 +626,9 @@ impl Session {
         s.engine_preferences = engine_preferences;
         if let Some(cloud) = cloud {
             s.tablebase.configure(cloud);
+        }
+        if let Some(consent) = cloud_analysis {
+            s.intelligence.configure(consent);
         }
         s.castling_preferences = castling_preferences;
         s.error = None;
@@ -821,6 +852,7 @@ impl Session {
     }
     fn stop_locked(&self, s: &mut State) {
         s.tablebase.clear_position();
+        s.intelligence.clear_position();
         self.cancel();
         self.generation.fetch_add(1, Ordering::AcqRel);
         s.auto_mode = false;
@@ -908,6 +940,9 @@ impl Session {
             state.operation = Some(operation);
             state.tablebase.clear_position();
             state.game_lookup = matches!(operation, "play" | "auto");
+            if !scanning {
+                state.intelligence.clear_position();
+            }
             if !scanning {
                 state.error = None;
             }
@@ -1470,6 +1505,8 @@ impl Session {
                         fen
                     }
                 };
+                let remote_allowed = !state.capture_ready || state.authorized_game;
+                state.intelligence.begin(id, &fen, remote_allowed);
                 state.search_sequence = state.search_sequence.wrapping_add(1);
                 state.search_identity = Some((id, fen.clone()));
                 state.search_phase = Some("searching");
@@ -1504,6 +1541,13 @@ impl Session {
                     } else {
                         state.status = "No legal moves in this position".into();
                     }
+                    let sample = json!({
+                        "source":"local","fen":fen,"engine":state.engine_name,
+                        "depth":analysis.depth,"score":score(analysis.score),
+                        "pv":analysis.metrics.principal_variation,
+                    });
+                    state.intelligence.cache(sample);
+                    session.save(&state);
                     state.search_phase = Some("completed");
                     state.analysis = Some(analysis);
                     Ok(())

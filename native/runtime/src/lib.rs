@@ -8,6 +8,7 @@ pub mod engine;
 pub mod ffi;
 mod history;
 pub mod installer;
+mod intelligence;
 mod preferences;
 mod recognition;
 pub mod resources;

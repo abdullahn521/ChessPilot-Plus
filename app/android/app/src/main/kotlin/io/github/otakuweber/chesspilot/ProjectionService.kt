@@ -100,17 +100,20 @@ class ProjectionService : Service() {
         displays.getDisplay(Display.DEFAULT_DISPLAY)?.rotation == rotation
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        if (action in listOf(PLAY, STOP, AUTO, EXIT) &&
+            (PilotRuntime.captureEpoch == 0L || intent?.getLongExtra("capture_epoch", 0L) != PilotRuntime.captureEpoch)) return START_NOT_STICKY
+        when (action) {
             EXIT -> PilotRuntime.exit(this)
             START -> {
                 if (projection != null || closing.get()) return START_NOT_STICKY
-                try { start(intent) } catch (error: Exception) { end("Capture could not start: ${error.message}") }
+                try { start(checkNotNull(intent)) } catch (error: Exception) { end("Capture could not start: ${error.message}") }
             }
             END -> end("Screen sharing stopped")
             STOP, PLAY, AUTO -> {
                 if (projection == null) { stopSelf(); return START_NOT_STICKY }
                 try {
-                    when (intent.action) {
+                    when (action) {
                         STOP -> PilotRuntime.action("stop")
                         PLAY -> PilotRuntime.action("play")
                         AUTO -> {
@@ -129,13 +132,16 @@ class ProjectionService : Service() {
         val token = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("token", Intent::class.java)
             else @Suppress("DEPRECATION") (intent.getParcelableExtra("token") as? Intent)
         checkNotNull(token) { "Screen-sharing consent is missing" }
-        startCaptureNotification()
         dimensions = screenSize()
         rotation = checkNotNull(displays.getDisplay(Display.DEFAULT_DISPLAY)).rotation
         epoch = PlatformBridge.beginCapture(dimensions.first, dimensions.second)
-        PilotRuntime.captureEpoch = epoch
-        PilotRuntime.command("authorize_game")
-        PilotRuntime.platformError = null
+        try {
+            PilotRuntime.attachCapture(epoch)
+        } catch (error: Exception) {
+            PlatformBridge.invalidate(epoch, "Capture attachment failed")
+            throw error
+        }
+        startCaptureNotification()
         projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, token)
         val sharing = checkNotNull(projection)
         sharing.registerCallback(callback, frames)
@@ -160,7 +166,7 @@ class ProjectionService : Service() {
             .setContentText("Play or Auto on your shared board. Stop cancels automation.")
             .setContentIntent(dashboard).setOngoing(true)
         for ((action, label) in listOf(PLAY to "Play", STOP to "Stop moves", EXIT to "Exit")) {
-            val pending = PendingIntent.getService(this, action.hashCode(), Intent(this, ProjectionService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val pending = PendingIntent.getService(this, action.hashCode(), Intent(this, ProjectionService::class.java).setAction(action).putExtra("capture_epoch", epoch), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             builder.addAction(Notification.Action.Builder(null, label, pending).build())
         }
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
