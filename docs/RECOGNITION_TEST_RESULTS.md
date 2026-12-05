@@ -109,3 +109,27 @@ the emulator test could not find Home. No app screenshots from that run
 qualify as evidence. The debug instrumentation with the normal production
 capture path compiled locally. Follow the hosted retries for rendered and
 capture evidence. [Visual on APK source](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47582937028) · [Production capture fixture](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47583904941)
+
+## Rendered Android evidence
+
+Reviewed the real API 35 emulator screenshots from both follow-up runs.
+The chevron test passed its expansion, collapse, minimum 48 dp touch
+target and paginated fallback assertions. Engine, History and Settings
+are visible in their own captures and Home is visible behind the overlay.
+The separate initial Home capture shows startup. Overlay engine metrics
+are synthetic in this visual fixture. The Engine screen in these samples
+shows the inherited incorrect ARM64 label on x86-64. A follow-up source
+change corrects that non-ARM64 label.
+
+The closed controls occupy about 378 × 284 pixels in the 1080 × 2400
+emulator screenshot. The configured layout is 144 × 108 dp with 33 dp
+visible capsules and 48 dp touch targets. Against the 2.0.1 configured
+156 × 102 dp layout, that is approximately 2.3% less overall area and
+25% smaller visible tile dimensions. The 2.0.1 comparison uses its declared
+layout and tile sizes.
+
+The production capture fixture reached Android's normal whole-display
+consent dialog before its selector timed out. The emulator labels the
+button Start. The selector was corrected. Neither prior run established
+on-device board recognition.
+[Rendered evidence and consent outcome](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47583904941)
