@@ -75,3 +75,9 @@
 
 - The first visual runner booted the Android emulator, but its action runs each script line in a separate shell. Gradle was therefore invoked outside its directory. The visual workflow now invokes one script that preserves the intended working directory and retrieves any evidence even on a failed check.
 - Final local Flutter analysis passed cleanly and all 15 Flutter tests passed, including the Stockfish integration and Android MethodChannel lifecycle test. Local Android release JVM tests passed for the first package. The final binary is rebuilding from `14eacd6` and will rerun the Android JVM tests.
+
+## Final local package
+
+- Built source `14eacd6b0c05f3958aefbe27497d47118951893c` from a fresh ordinary-path scratch checkout. Final APK is `dist/2.0.2/android/PlyNova-2.0.2-android-arm64.apk`, 193,576,120 bytes, SHA-256 `baf1088d34542dffc0311139b466ab838a50f7dcec4958ba103354d58a4ea7fe`. The APK signature matches archived V1 and 2.0.1. Independent archive/ELF inspection verified all ARM64 libraries and 16 KiB segments. The private preview server streamed the same bytes.
+- Fresh local results for unchanged native code and the release UI were 135 native Linux passes with 12 ordinary opt-outs, six real UCI checks run separately, 15 Flutter passes with clean analysis, and six Android JVM passes. The final Android package and test logs are recorded in the release notes and audit.
+- Next: inspect completion of GitHub ARM64 workflow run 47548961247 and hosted Android visual run 47548961334. Review actual screenshots, or diagnose and retest an emulator failure. Physical Galaxy S24+ evidence and credible comparative strength improvement remain open.

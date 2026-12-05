@@ -220,3 +220,106 @@ rollback and the exact checksum. The independent GitHub Actions build
 passed the native, Flutter, ARM64 assembly, package and Android unit checks
 on the same source revision. The fork's workflow skipped artifact upload.
 See the [successful hosted run](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47513571192).
+
+## PlyNova 2.0.2 corrective release
+
+The 2.0.1 comparison baseline is `c2c339b`. The archived 2.0.1 APK is from
+`1471d52`. The corrective code descends from that branch and the protected
+V1 and upstream branches were preserved. The interrupted implementation
+and each subsequent verification milestone are recorded in [RECOVERY.md](RECOVERY.md).
+
+### Recognition, session ownership and diagnostics
+
+The Linux Android bridge harness reproduced the same cached timestamp reaching
+two successive general capture consumers. Three-frame recognition now requests
+distinct sequence IDs within one capture epoch and overlay revision. Android
+rejects nonincreasing image timestamps. A single worker-completion path counts
+retryable failures, including geometry and changing observations, and caps
+the budget at six. A dismissed restart or an explicit Stop pauses automatic
+recognition. Pending suggestions preserve history until the user decides.
+Consent, legal positions, compatible geometry and gesture dispatch checks
+remain in the execution path. A fresh snapshot guards queued explicit actions.
+A delayed dashboard scan permits the initial overlay restoration and still
+requires its originating session, epoch, position and generation.
+
+Kotlin owns the Android session handle across Activity recreation. The Flutter
+bridge uses that owner for Android session requests. Cloud completions and the
+notification carry the session or capture identity that originated the work.
+Notification PendingIntent identity includes its capture epoch. Rust scan
+failure state is independent of the engine error field. Android CPU detection
+has its own native request. The logger retains file initialization errors
+and the in-memory fallback, and empty mailbox polls no longer produce debug
+records. The reported Samsung warning sequence and app-private persistent log
+export still need physical-device acceptance.
+
+### Engine and analysis sources
+
+The ARM64 package includes the baseline and DotProd builds of pinned official
+development revision `96b1f64ec4b4bf725e6e5443fe99d14bac003f81` and the full
+`nn-cffaa7088d7d.nnue` payload. The binary payload is 138,360,528 bytes and
+SHA-256 is `cffaa7088d7df0b0399bab6b7cc9116f928262890d32f9d28cdfe8a118709ee4`.
+The Stockfish 19 executable, separate compatible network and licence remain
+available for fallback. A depth-one probe verifies the development network
+can run before declaring the engine ready. UCI parsing preserves every
+depth callback and Rust throttles presentation snapshots independently.
+Finished, live and interrupted work retain their own search identity.
+Advanced MultiPV applies to analysis; normal moves use one principal line.
+
+Optional providers share one serial Android HTTPS transport with Rust-owned
+consent, eligibility, result validation and storage. Lichess Cloud and Chess
+Cloud Database are advisory for local analysis and saved reviews. Chess Cloud
+Database uses read-only lookup with learning disabled. Syzygy retains its
+position, legality and fifty-move safeguards. Bullet uses eligible cached
+results and can proceed immediately with Stockfish. A separate provider can
+never replace the local UCI process or publish its statistics as local engine
+metrics. The cache stores at most 48 local or cloud analysis entries through
+the existing app-private atomic writer. The additional provider policy,
+consent and malformed/stale-result behavior were exercised on the host.
+
+### Comparative measurement
+
+[Benchmark tool](../tool/benchmark_engine_candidates.py) uses python-chess
+and both real UCI processes. A Linux x86-64 shared host ran paired six-opening
+games at 40 ms per move, one thread and 64 MiB hash. Three completed games
+were draws; nine reached the 100-ply cap. Both engines solved two legal
+mate-in-one fixtures. The samples do not establish a strength difference.
+
+| Fixed configuration | Stockfish 19 host | Development host |
+| --- | ---: | ---: |
+| Startup and ready handshake | 499.75 ms | 492.23 ms |
+| Median reply, 567 / 568 calls | 41.41 ms | 43.99 ms |
+| P95 reply | 59.99 ms | 60.14 ms |
+| Replies over 60 ms | 28 | 31 |
+
+The separate 100 ms sweep sampled 1/2/4/6/8 threads and 64/128/256/512 MiB
+for each engine, using a middlegame and two mate-in-one positions. The result
+is an exploratory host trace of 120 moves, not a recommendation to change
+device settings. The early mate exits and repeated positions affect the
+distribution. No physical-device sustainable-load, memory or strength result
+can be inferred from it. The official LCZero release includes Android
+packages, but a qualified comparative LCZero run and compatible mobile
+resource profile are outstanding. LCZero is therefore absent from this package.
+
+Raw fixture results are in [paired host games](benchmarks/plynova-2.0.2-paired-host.json)
+and [host configuration sweep](benchmarks/plynova-2.0.2-matrix-host.json).
+
+### UI and release checks
+
+The overlay source specifies 144 × 108 dp (before accessibility text sizing)
+with 33 dp nominal visible capsules and three separately sized 48 dp targets
+across the top. Compared with 156 × 102 dp, nominal footprint decreases 2.3%
+and visible control width decreases 25%. The top chevron drives only native
+panel disclosure. Full and compact positions try to avoid the detected board;
+the inline fallback still masks the measured UI and respects input validation.
+Five primary controls, a separate confirmed-move strip, secondary minimisation
+and the notification Exit path are provided. Geometry changes still require
+the existing capture validation. No additional Android platform permissions
+or screenshot-protection changes were introduced.
+
+Local fresh verification includes the full native Linux suite, real-engine
+UCI suites on both engines, clean Flutter analysis, all 15 Flutter tests and
+Android release JVM tests. An earlier run caught a broken Flutter AOT payload
+when the entire build directory was symlinked; package verification rejected
+it. The release workflow records the exact outcome for each run. The hosted
+visual test uses actual Android views with a synthetic search snapshot and
+cannot establish MediaProjection behavior on a physical Galaxy.

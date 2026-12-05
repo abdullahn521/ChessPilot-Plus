@@ -1,0 +1,219 @@
+{
+  "configuration": "Linux x86-64, 1 thread, 64 MiB, paired 40 ms per move, 100-ply cap; unfinished games reported separately",
+  "startup_ms": {
+    "stable": 499.75,
+    "dev": 492.23
+  },
+  "latency_ms": {
+    "stable": {
+      "median": 41.41425299894763,
+      "p95": 59.985032999975374,
+      "over_60ms": 28,
+      "count": 567
+    },
+    "dev": {
+      "median": 43.99426299823972,
+      "p95": 60.13611399976071,
+      "over_60ms": 31,
+      "count": 568
+    }
+  },
+  "mate_in_one": {
+    "stable": [
+      {
+        "played": "f7g7",
+        "solved": true,
+        "solutions": [
+          "f7f8",
+          "f7e8",
+          "f7h7",
+          "f7g7"
+        ]
+      },
+      {
+        "played": "e1e8",
+        "solved": true,
+        "solutions": [
+          "e1e8"
+        ]
+      }
+    ],
+    "dev": [
+      {
+        "played": "f7g7",
+        "solved": true,
+        "solutions": [
+          "f7f8",
+          "f7e8",
+          "f7h7",
+          "f7g7"
+        ]
+      },
+      {
+        "played": "e1e8",
+        "solved": true,
+        "solutions": [
+          "e1e8"
+        ]
+      }
+    ]
+  },
+  "games": [
+    {
+      "white": "stable",
+      "opening": [
+        "e4",
+        "e5",
+        "Nf3",
+        "Nc6",
+        "Bb5",
+        "a6"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "dev",
+      "opening": [
+        "e4",
+        "e5",
+        "Nf3",
+        "Nc6",
+        "Bb5",
+        "a6"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "stable",
+      "opening": [
+        "d4",
+        "d5",
+        "c4",
+        "e6",
+        "Nc3",
+        "Nf6"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "dev",
+      "opening": [
+        "d4",
+        "d5",
+        "c4",
+        "e6",
+        "Nc3",
+        "Nf6"
+      ],
+      "outcome": "1/2-1/2",
+      "plies": 100
+    },
+    {
+      "white": "stable",
+      "opening": [
+        "e4",
+        "c5",
+        "Nf3",
+        "d6",
+        "d4",
+        "cxd4"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "dev",
+      "opening": [
+        "e4",
+        "c5",
+        "Nf3",
+        "d6",
+        "d4",
+        "cxd4"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "stable",
+      "opening": [
+        "d4",
+        "Nf6",
+        "c4",
+        "g6",
+        "Nc3",
+        "Bg7"
+      ],
+      "outcome": "1/2-1/2",
+      "plies": 68
+    },
+    {
+      "white": "dev",
+      "opening": [
+        "d4",
+        "Nf6",
+        "c4",
+        "g6",
+        "Nc3",
+        "Bg7"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "stable",
+      "opening": [
+        "c4",
+        "e5",
+        "Nc3",
+        "Nf6",
+        "g3",
+        "d5"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "dev",
+      "opening": [
+        "c4",
+        "e5",
+        "Nc3",
+        "Nf6",
+        "g3",
+        "d5"
+      ],
+      "outcome": "1/2-1/2",
+      "plies": 67
+    },
+    {
+      "white": "stable",
+      "opening": [
+        "Nf3",
+        "d5",
+        "g3",
+        "c5",
+        "Bg2",
+        "Nc6"
+      ],
+      "outcome": "*",
+      "plies": 100
+    },
+    {
+      "white": "dev",
+      "opening": [
+        "Nf3",
+        "d5",
+        "g3",
+        "c5",
+        "Bg2",
+        "Nc6"
+      ],
+      "outcome": "*",
+      "plies": 100
+    }
+  ]
+}
