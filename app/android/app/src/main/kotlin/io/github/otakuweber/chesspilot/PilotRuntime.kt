@@ -51,7 +51,7 @@ object PilotRuntime {
             if (!File(native, engine).isFile) {
                 platformError = "Android Stockfish is missing from this build"
             }
-            session = envelope(JSONObject().put("command", "open").put("storage", File(context.filesDir, "plynova.json").absolutePath)).getLong("session")
+            session = envelope(JSONObject().put("command", "open").put("storage", File(context.noBackupFilesDir, "plynova.json").absolutePath)).getLong("session")
         }
         return JSONObject()
             .put("session", session)

@@ -202,6 +202,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
   List<Widget> _engine() {
     final analysis = state['analysis'] as Map? ?? {};
     final metrics = analysis['metrics'] as Map? ?? {};
+    final timing = state['timing'] as Map? ?? {};
     return [
       _panel(
         child: Column(
@@ -226,6 +227,12 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   _metric('Nodes/s', value.toString()),
                 if (state['ponder_hits'] case final num value)
                   _metric('Ponder hits', value.toString()),
+                if (timing['recognition_ms'] case final num value)
+                  _metric('Recognition', '\${value.toInt()} ms'),
+                if (timing['validation_ms'] case final num value)
+                  _metric('Validation', '\${value.toInt()} ms'),
+                if (timing['confirmed_ms'] case final num value)
+                  _metric('Confirmed response', '\${value.toInt()} ms'),
               ],
             ),
             if (tablebase['result'] case final Map result)
