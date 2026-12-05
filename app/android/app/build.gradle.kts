@@ -158,8 +158,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Flutter selects this runner on the debug runtime classpath.
     androidTestImplementation("androidx.test:runner:1.2.0")
-    androidTestImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
 
 flutter {

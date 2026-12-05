@@ -1,82 +1,135 @@
 package io.github.otakuweber.chesspilot
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Instrumentation
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiObject2
-import androidx.test.uiautomator.Until
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import kotlin.math.roundToInt
 
 class OverlayInteractionTest {
     @Test fun chevronRevealsAndClosesTheRealNativePanel() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
-        val context = instrumentation.targetContext
-        context.getSharedPreferences("phone_controls", 0).edit().clear().commit()
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val automation = instrument.uiAutomation
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        val context = instrument.targetContext
         val output = File(context.getExternalFilesDir(null), "plynova-evidence").apply { mkdirs() }
+        context.getSharedPreferences("phone_controls", 0).edit().clear().commit()
         var overlay: PhoneOverlay? = null
-        val activity = instrumentation.startActivitySync(
+        val activity = instrument.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
         try {
-            label(device, "PlyNova Intelligence", 40_000)
-            assertTrue(device.takeScreenshot(File(output, "home.png")))
+            label(instrument, "PlyNova Intelligence", timeoutMs = 40_000)
+            photograph(instrument, output, "home")
             for (screen in listOf("Engine", "History", "Settings")) {
-                label(device, screen).click()
-                device.waitForIdle()
-                assertTrue(device.takeScreenshot(File(output, "${screen.lowercase()}.png")))
+                tap(instrument, label(instrument, screen))
+                instrument.waitForIdleSync()
+                SystemClock.sleep(300)
+                photograph(instrument, output, screen.lowercase())
             }
-            label(device, "Home").click()
-            instrumentation.runOnMainSync {
+            tap(instrument, label(instrument, "Home"))
+            instrument.runOnMainSync {
                 overlay = PhoneOverlay(activity, activity.windowManager, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                     activity.window.decorView.windowToken).apply {
                     update(JSONObject("""
-                    {"color":"b","automation_ready":true,"engine_ready":true,"turn_confirmed":true,
-                    "board":{"left":0,"top":1100,"size":500},
-                    "auto_available":true,"overlay_animations":true,"status":"Ready",
-                    "engine_name":"Stockfish 19","search":{"profile":"blitz"},
-                    "recent_moves":[{"number":1,"side":"b","san":"e5"}],
-                    "search_identity":{"phase":"completed","live":false},
-                    "analysis":{"depth":17,"score":{"kind":"cp","value":12},"ponder_move":"b8c6",
-                      "metrics":{"selective_depth":22,"elapsed_ms":191,"nodes":4500,"nps":23560,"pv":["g1f3","b8c6"],"reason":"stable"}}}
+                        {"color":"b","automation_ready":true,"engine_ready":true,"turn_confirmed":true,
+                        "board":{"left":0,"top":1100,"size":500},
+                        "auto_available":true,"overlay_animations":true,"status":"Ready",
+                        "engine_name":"Stockfish 19","search":{"profile":"blitz"},
+                        "recent_moves":[{"number":1,"side":"b","san":"e5"}],
+                        "search_identity":{"phase":"completed","live":false},
+                        "analysis":{"depth":17,"score":{"kind":"cp","value":12},"ponder_move":"b8c6",
+                          "metrics":{"selective_depth":22,"elapsed_ms":191,"nodes":4500,"nps":23560,
+                          "pv":["g1f3","b8c6"],"reason":"stable"}}}
                     """))
                 }
             }
-            val expand = By.desc("Expand PlyNova Intelligence")
-            assertTrue(device.wait(Until.hasObject(expand), 5_000))
-            val button = device.findObject(expand)
-            val density = context.resources.displayMetrics.density
-            assertTrue(button.visibleBounds.width() >= (48 * density).toInt())
-            assertTrue(device.takeScreenshot(File(output, "overlay-closed.png")))
-            button.click()
-            val close = By.desc("Close PlyNova Intelligence")
-            assertTrue(device.wait(Until.hasObject(close), 5_000))
-            assertTrue(device.wait(Until.hasObject(By.textContains("Eval")), 5_000))
-            assertTrue(device.takeScreenshot(File(output, "overlay-expanded.png")))
-            device.findObject(By.desc("Collapse PlyNova Intelligence")).click()
-            assertTrue(device.wait(Until.gone(close), 5_000))
-            assertTrue(device.hasObject(expand))
-            instrumentation.runOnMainSync { overlay?.update(JSONObject()) }
-            device.findObject(expand).click()
-            assertTrue(device.wait(Until.hasObject(By.desc("Next intelligence page")), 5_000))
-            assertTrue(device.takeScreenshot(File(output, "overlay-compact.png")))
-            device.findObject(close).click()
-            assertTrue(device.wait(Until.gone(close), 5_000))
+            val button = label(instrument, "Expand PlyNova Intelligence")
+            val target = (48 * context.resources.displayMetrics.density).roundToInt()
+            assertTrue("Chevron touch target was $button at density-scaled target $target",
+                button.width() >= target && button.height() >= target)
+            photograph(instrument, output, "overlay-closed")
+            tap(instrument, button)
+            label(instrument, "Close PlyNova Intelligence")
+            label(instrument, "Eval ", contains = true)
+            photograph(instrument, output, "overlay-expanded")
+            tap(instrument, label(instrument, "Collapse PlyNova Intelligence"))
+            label(instrument, "Expand PlyNova Intelligence")
+            assertTrue(find(instrument, "Close PlyNova Intelligence", false) == null)
+
+            instrument.runOnMainSync { overlay?.update(JSONObject()) }
+            tap(instrument, label(instrument, "Expand PlyNova Intelligence"))
+            label(instrument, "Next intelligence page")
+            photograph(instrument, output, "overlay-compact")
+            tap(instrument, label(instrument, "Close PlyNova Intelligence"))
+            label(instrument, "Expand PlyNova Intelligence")
+            assertTrue(find(instrument, "Close PlyNova Intelligence", false) == null)
         } finally {
-            instrumentation.runOnMainSync {
+            instrument.runOnMainSync {
                 overlay?.close()
                 activity.finish()
             }
         }
     }
-    private fun label(device: UiDevice, value: String, timeout: Long = 10_000): UiObject2 =
-        requireNotNull(device.wait(Until.findObject(By.text(value)), timeout / 2)
-            ?: device.wait(Until.findObject(By.descContains(value)), timeout / 2)) {
-            "Could not find Android accessibility label: $value"
+
+    private fun label(instrument: Instrumentation, value: String, contains: Boolean = false, timeoutMs: Long = 8_000): Rect {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        do {
+            find(instrument, value, contains)?.let { return it }
+            SystemClock.sleep(100)
+        } while (SystemClock.uptimeMillis() < deadline)
+        error("Could not locate $value in the PlyNova Android view")
+    }
+
+    private fun find(instrument: Instrumentation, value: String, contains: Boolean): Rect? {
+        val app = instrument.targetContext.packageName
+        val automation = instrument.uiAutomation
+        val roots = automation.windows.mapNotNull { it.root } + listOfNotNull(automation.rootInActiveWindow)
+        fun visit(node: AccessibilityNodeInfo): Rect? {
+            val labels = listOfNotNull(node.text, node.contentDescription)
+            val matches = labels.any { label ->
+                if (contains) label.contains(value) else label.lineSequence().firstOrNull() == value
+            }
+            if (node.isVisibleToUser && matches) {
+                val bounds = Rect().apply(node::getBoundsInScreen)
+                if (!bounds.isEmpty) return bounds
+            }
+            for (index in 0 until node.childCount) {
+                node.getChild(index)?.let { child -> visit(child)?.let { return it } }
+            }
+            return null
         }
+        return roots.asSequence().filter { it.packageName == app }.firstNotNullOfOrNull(::visit)
+    }
+
+    private fun tap(instrument: Instrumentation, bounds: Rect) {
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action,
+                bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            instrument.sendPointerSync(event)
+            event.recycle()
+        }
+    }
+
+    private fun photograph(instrument: Instrumentation, directory: File, name: String) {
+        instrument.waitForIdleSync()
+        val screenshot = requireNotNull(instrument.uiAutomation.takeScreenshot())
+        File(directory, "$name.png").outputStream().use { stream ->
+            assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG, 100, stream))
+        }
+        screenshot.recycle()
+    }
 }

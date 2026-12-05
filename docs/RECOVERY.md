@@ -101,3 +101,5 @@
 - Latest independent run 47550365235 and direct-instrumentation visual run 47550365186 are pending. Reconcile the logs and any actual screenshots before marking device visual verification complete.
 
 - The direct-instrumentation run stopped at test dependency resolution. Flutter pins the runner to AndroidX 1.2.0 on the debug runtime classpath. The test now uses that same runner and the ordinary JUnit4 engine, and no longer includes ActivityScenario or the conflicting newer AndroidX JUnit extension. Release source code and the verified APK payload are unchanged by this test-only fix.
+
+- The next local instrumentation compile exposed a second debug dependency constraint from UI Automator's JUnit version. The fixture now uses Android's platform UiAutomation, screenshot capture, native accessibility nodes and actual touch events. It has no UI Automator or ActivityScenario dependency. The corrected instrumentation Kotlin and resource build passed locally on the pinned Android toolchain. Run the hosted test and inspect its images before claiming emulator visual acceptance.
