@@ -67,3 +67,26 @@ negative cases. This measures the detector before session confirmation.
   support, or a zero false-confirm rate. Keep the physical gates open.
 
 The exact-release ARM64 workflow passed. [GitHub Actions run 47581717408](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47581717408)
+
+## 2.0.4 review gate and lifecycle stress
+
+The release-source Linux suite passed 145 checks. The packaged ONNX
+reference test passed again in 18.01 seconds. Flutter static analysis
+passed, and all 16 Flutter tests passed. The new 360 dp test verifies that
+both a piece-by-piece acknowledgement and a chosen orientation are
+required. It also exposed an overflow on the Home readiness label, which
+now wraps. The native test rejects a stale or different reviewed placement
+without committing the confirmed board.
+
+A Linux host FFI stress check reused the same private settings path across
+60 open, configure, stop and close cycles. Of 480 status calls submitted
+concurrently, all successful requests retained their originating session
+identity. All 60 status requests made after close were rejected. Settings
+survived reopening. The process held six file descriptors before and after;
+RSS was 15,524 KiB before and 16,128 KiB after. This does not measure
+on-device graphics, engine, capture or Android process lifetime.
+
+Independent 2.0.4 runs use source
+`cb94b0b5e76811881b05677805fea10d4ab7a91b`.
+[ARM64](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47582937018)
+· [Android visual](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47582937028)
