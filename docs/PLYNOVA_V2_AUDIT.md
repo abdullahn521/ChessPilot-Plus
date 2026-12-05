@@ -137,3 +137,84 @@ Stockfish analysis and recognized moves. Overlay touch handling, capture
 permissions, storage after installation, memory and animation smoothness
 still need device checks. No release artifact has been published to the
 public fork.
+
+## 6. Follow-up plan review and PlyNova 2.0.1
+
+The follow-up review compared the approved feature list with the shipped
+2.0.0 source and the actual test reports. These are the material changes and
+the remaining verification boundaries.
+
+| Plan area | Follow-up outcome |
+| --- | --- |
+| V1 protection and release identity | V2 still descends from the verified V1 commit and uses the same application ID. The new version uses Android version code 3 so it can update both archived candidates with the same certificate. |
+| Instrumentation and search | Engine shows requested and achieved depth, selective depth, elapsed time, budget, evaluation, principal variation, nodes and tablebase hits. Search time remains distinct from capture and move verification. Partial iterations do not display a fabricated elapsed time. |
+| Engine optimisation and calibration | Stockfish 19 remains the compatible build. Engine shows the actual selected ARM64 variant. The optional thread sweep uses 1, 2, 4, 6 and 8 threads at the user's chosen hash size, with the selected settings restored. The original host hash matrix covers 64, 128, 256 and 512 MB. |
+| Adaptive profiles and pondering | Adaptive remains the phone default. Manual time and depth remain under Advanced. A real Stockfish integration test uses the runtime API to exercise a ponder hit, miss, cancellation, reply budget and process reuse. |
+| Orientation and new games | Tests exercise both orientations and unknown mid-game snapshots. Once inferred for a game, the selected side does not follow a later visual flip. Three distinct agreeing initial frames can reset after a tracked terminal result. A nonterminal restart suggests a reset, even after the board disappeared twice, because an opening replay can look identical. |
+| Recognition recovery and calibration | Corrected a save path that loaded calibration but omitted it when writing. Settings can now scan, set or clear a board region. Manual scans wait until the dashboard leaves the display. Confirmed geometry changes invalidate the old crop. Idle recognition backs off from 3 to 24 seconds and pauses after six missed scans. |
+| Cloud and local endgames | Saved-game review can use the opted-in provider without live move deadlines. Live Bullet remains cache-only. Lookups require a known halfmove clock from the initial position or a later confirmed zeroing move. Cloud advice is separate from move selection. No offline Syzygy files are bundled. |
+| History and review | Games show date, side, engine, profile, search statistics, recorded cloud advice and ponder counts. The chart uses White's perspective and plots isolated evaluations. PGN exports use an Android read-only share grant for one file. Saved games can be deleted individually or in bulk. |
+| Dashboard and overlay | Settings can disable overlay animation, increase surface opacity or reset the dock. The panel shows available measured search and source information and falls back to the dashboard without reliable board geometry. The side flip swaps faces at its midpoint, the Play and Stop icons cross-fade, and Auto briefly shows a custom sparkle. Navigation regression testing found and fixed a Flutter PageStorage collision between an expansion tile and scroll position. |
+| Android product identity | Updates the startup theme and icon on legacy, adaptive and themed launchers. Android 12 and later select the platform splash theme. The visual behavior of the splash and animations still needs a device check. |
+| Device and distribution | The remaining acceptance work is live S24+ capture, accessibility, animation, installation, battery, thermal and sustained application performance. The development-signed APK is for private testing. |
+
+The new thread calibration holds hash at the user-selected size and clears
+the engine hash before each of three positions. It gives each position a
+250 ms result budget. An initial host run stopped the entire sweep on a
+deadline miss. The updated benchmark records the failed sample and continues.
+On the measured Linux x86-64 host at 64 MB, the next three sweeps completed
+12, 14 and 15 of 15 trials within budget. Eight threads missed deadlines in
+the first two sweeps. Successful trials took 237–245 ms. These
+results measure latency on a shared Linux host. A Galaxy S24+ comparison and
+comparative playing-strength evidence remain open.
+
+| Threads | Opening | Middlegame | Endgame |
+| --- | ---: | ---: | ---: |
+| 1 | 238 ms | 238 ms | 237 ms |
+| 2 | 237 ms | 237 ms | 237 ms |
+| 4 | 238 ms | 238 ms | 245 ms |
+| 6 | 238 ms | 241 ms | 241 ms |
+| 8 | 239 ms | 238 ms | 244 ms |
+
+These are engine-response durations from the final host sweep with
+64 MB hash and the 250 ms result budget. They exclude position recognition,
+gesture dispatch, and move verification.
+
+Run the host thread sweep with the official Stockfish 19 executable in
+`CHESSPILOT_STOCKFISH`.
+
+```sh
+cargo test --manifest-path native/Cargo.toml -p chesspilot-runtime \
+  --test session real_stockfish_thread_sweep_keeps_the_selected_configuration \
+  -- --ignored --nocapture
+```
+
+The follow-up also prevents old history from being spliced into a new
+baseline after an unconfirmed board transition. Cloud review requires an
+actual saved move ID and index. The transport accepts only the currently
+dispatched position and keeps independent local search as the fallback.
+Physical installation, user data migration, Android routing of the PGN share
+intent, and touch behavior need separate device acceptance.
+
+The Rust and Flutter checkpoint `b9c25398ed94e69ac379ba08d9efb7ab6e586ba8`
+passed 129 regular Rust tests and seven targeted integration tests. That
+run exercised real Stockfish and ONNX inference. Flutter analysis and all
+15 Flutter tests passed. The following Android commits refine the startup
+resources and overlay animations. The first resource build reused a stale
+Gradle merge state after removing the legacy qualified splash. Regenerating
+the resource intermediates restored the correct default drawable.
+
+The final APK was built from `1471d52d7bfcd995e79922ea2c8bfa4dc43f1f90`.
+Six Android release JVM tests passed on this revision. APK inspection
+confirmed the platform splash, the three launcher variants, the Android 13
+monochrome layer and the Auto sparkle drawable. The package archive and the
+served 104,142,776-byte download had the same SHA-256. ARM64 ELF alignment,
+the signature and the original certificate passed checks. The Stockfish
+variants, NNUE and ONNX payloads matched the archived v1.0.0 APK.
+The package retains the MediaProjection service and gesture-only
+Accessibility capabilities. The FileProvider remains app-private and
+grants URI access to the exported PGN. Its additional path is limited
+to a dedicated cache directory. The follow-up required no new permission.
+See the [2.0.1 release notes](releases/plynova-2.0.1.md) for installation,
+rollback and the exact checksum. The [hosted ARM64 workflow](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47513571192)
+targets the same source revision.
