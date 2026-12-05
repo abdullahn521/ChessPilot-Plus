@@ -39,8 +39,7 @@ The private download stream was checked against the local SHA-256.
 The fresh local checks passed 135 ordinary native Linux tests, six opt-in
 real UCI checks across Stockfish 19 and development, all 15 Flutter tests,
 and six Android release JVM tests. Twelve opt-in native test cases were
-excluded from the ordinary workspace run. Hosted results are tracked in the
-[corrective branch Actions runs](https://github.com/abdullahn521/ChessPilot-Plus/actions?query=branch%3Aplynova-v2-overlay-fix).
+excluded from the ordinary workspace run. The [independent GitHub ARM64 workflow](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47548961247) also passed.
 See the [engineering audit](../PLYNOVA_V2_AUDIT.md#plynova-202-corrective-release)
 for the benchmark results and remaining validation.
 

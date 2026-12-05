@@ -83,3 +83,7 @@
 - Next: inspect completion of GitHub ARM64 workflow run 47548961247 and hosted Android visual run 47548961334. Review actual screenshots, or diagnose and retest an emulator failure. Physical Galaxy S24+ evidence and credible comparative strength improvement remain open.
 
 - The visual run confirmed the script reached the Android directory, then exposed that this repository deliberately ignores the generated `gradlew` and wrapper JAR. The normal release build generates them through Flutter. The visual job now builds the x86-64 debug APK with Flutter before launching instrumentation, using the same generation path.
+
+- GitHub run 47548961247 completed successfully. The release source and final app payload are unchanged by intervening workflow and audit commits. The GitHub runner's separate development signing key was used for test validation only; the delivered private candidate uses the archive-compatible certificate.
+- Built LCZero v0.32.1 (Eigen) with the documented 48×5 weights on Linux. In the small 24-reply host probe, both engines returned legal moves. Stockfish converted 12/12 verified mate-in-one trials and LCZero converted 9/12. Raw results and limitations are in the audit. No additional engine was added to the Android package.
+- The corrected hosted visual workflow is run 47549356949. Its pinned x86-64 app build succeeded and the emulator instrumentation step is in progress.

@@ -1,0 +1,404 @@
+[
+  {
+    "engine": "Stockfish 19",
+    "first_reply_ms": 11.61,
+    "uci_ready_ms": 898.06,
+    "warm_median_ms": 110.52,
+    "resident_kib_after_run": "312668",
+    "moves": [
+      {
+        "position": "mate in one",
+        "budget_ms": 100,
+        "move": "f7g7",
+        "latency_ms": 11.61,
+        "checkmated": true,
+        "repetition": 0
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 100,
+        "move": "f7g7",
+        "latency_ms": 10.01,
+        "checkmated": true,
+        "repetition": 1
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 100,
+        "move": "f7g7",
+        "latency_ms": 8.98,
+        "checkmated": true,
+        "repetition": 2
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 100,
+        "move": "e1e8",
+        "latency_ms": 8.06,
+        "checkmated": true,
+        "repetition": 0
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 100,
+        "move": "e1e8",
+        "latency_ms": 8.29,
+        "checkmated": true,
+        "repetition": 1
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 100,
+        "move": "e1e8",
+        "latency_ms": 9.33,
+        "checkmated": true,
+        "repetition": 2
+      },
+      {
+        "position": "opening",
+        "budget_ms": 100,
+        "move": "e2e4",
+        "latency_ms": 110.52,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "opening",
+        "budget_ms": 100,
+        "move": "e2e4",
+        "latency_ms": 111.06,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "opening",
+        "budget_ms": 100,
+        "move": "e2e4",
+        "latency_ms": 112.85,
+        "checkmated": false,
+        "repetition": 2
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 100,
+        "move": "f8e8",
+        "latency_ms": 111.42,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 100,
+        "move": "f8e8",
+        "latency_ms": 110.75,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 100,
+        "move": "f8e8",
+        "latency_ms": 114.07,
+        "checkmated": false,
+        "repetition": 2
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 300,
+        "move": "f7g7",
+        "latency_ms": 11.26,
+        "checkmated": true,
+        "repetition": 0
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 300,
+        "move": "f7g7",
+        "latency_ms": 10.95,
+        "checkmated": true,
+        "repetition": 1
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 300,
+        "move": "f7g7",
+        "latency_ms": 14.12,
+        "checkmated": true,
+        "repetition": 2
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 300,
+        "move": "e1e8",
+        "latency_ms": 11.46,
+        "checkmated": true,
+        "repetition": 0
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 300,
+        "move": "e1e8",
+        "latency_ms": 10.98,
+        "checkmated": true,
+        "repetition": 1
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 300,
+        "move": "e1e8",
+        "latency_ms": 8.81,
+        "checkmated": true,
+        "repetition": 2
+      },
+      {
+        "position": "opening",
+        "budget_ms": 300,
+        "move": "e2e4",
+        "latency_ms": 312.25,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "opening",
+        "budget_ms": 300,
+        "move": "e2e4",
+        "latency_ms": 314.54,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "opening",
+        "budget_ms": 300,
+        "move": "e2e4",
+        "latency_ms": 317.0,
+        "checkmated": false,
+        "repetition": 2
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 300,
+        "move": "f8e8",
+        "latency_ms": 442.57,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 300,
+        "move": "f8e8",
+        "latency_ms": 354.01,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 300,
+        "move": "f8e8",
+        "latency_ms": 316.03,
+        "checkmated": false,
+        "repetition": 2
+      }
+    ]
+  },
+  {
+    "engine": "LCZero 0.32.1 Eigen",
+    "first_reply_ms": 112.28,
+    "uci_ready_ms": 20.85,
+    "warm_median_ms": 3.4,
+    "resident_kib_after_run": "54336",
+    "moves": [
+      {
+        "position": "mate in one",
+        "budget_ms": 100,
+        "move": "f7f8",
+        "latency_ms": 112.28,
+        "checkmated": true,
+        "repetition": 0
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 100,
+        "move": "f7f8",
+        "latency_ms": 4.72,
+        "checkmated": true,
+        "repetition": 1
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 100,
+        "move": "f7f8",
+        "latency_ms": 3.4,
+        "checkmated": true,
+        "repetition": 2
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 100,
+        "move": "e1a1",
+        "latency_ms": 2.6,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 100,
+        "move": "e1a1",
+        "latency_ms": 2.79,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 100,
+        "move": "e1a1",
+        "latency_ms": 2.44,
+        "checkmated": false,
+        "repetition": 2
+      },
+      {
+        "position": "opening",
+        "budget_ms": 100,
+        "move": "g1f3",
+        "latency_ms": 2.84,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "opening",
+        "budget_ms": 100,
+        "move": "g1f3",
+        "latency_ms": 3.2,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "opening",
+        "budget_ms": 100,
+        "move": "g1f3",
+        "latency_ms": 2.39,
+        "checkmated": false,
+        "repetition": 2
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 100,
+        "move": "c8b7",
+        "latency_ms": 3.21,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 100,
+        "move": "c8b7",
+        "latency_ms": 4.06,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 100,
+        "move": "c8b7",
+        "latency_ms": 3.06,
+        "checkmated": false,
+        "repetition": 2
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 300,
+        "move": "f7f8",
+        "latency_ms": 2.86,
+        "checkmated": true,
+        "repetition": 0
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 300,
+        "move": "f7f8",
+        "latency_ms": 2.72,
+        "checkmated": true,
+        "repetition": 1
+      },
+      {
+        "position": "mate in one",
+        "budget_ms": 300,
+        "move": "f7f8",
+        "latency_ms": 1.84,
+        "checkmated": true,
+        "repetition": 2
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 300,
+        "move": "e1e8",
+        "latency_ms": 33.17,
+        "checkmated": true,
+        "repetition": 0
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 300,
+        "move": "e1e8",
+        "latency_ms": 13.89,
+        "checkmated": true,
+        "repetition": 1
+      },
+      {
+        "position": "back rank",
+        "budget_ms": 300,
+        "move": "e1e8",
+        "latency_ms": 13.78,
+        "checkmated": true,
+        "repetition": 2
+      },
+      {
+        "position": "opening",
+        "budget_ms": 300,
+        "move": "g1f3",
+        "latency_ms": 101.25,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "opening",
+        "budget_ms": 300,
+        "move": "g1f3",
+        "latency_ms": 114.24,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "opening",
+        "budget_ms": 300,
+        "move": "g1f3",
+        "latency_ms": 107.5,
+        "checkmated": false,
+        "repetition": 2
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 300,
+        "move": "c8b7",
+        "latency_ms": 108.08,
+        "checkmated": false,
+        "repetition": 0
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 300,
+        "move": "c8b7",
+        "latency_ms": 111.84,
+        "checkmated": false,
+        "repetition": 1
+      },
+      {
+        "position": "middlegame",
+        "budget_ms": 300,
+        "move": "c8b7",
+        "latency_ms": 103.85,
+        "checkmated": false,
+        "repetition": 2
+      }
+    ]
+  }
+]
