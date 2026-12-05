@@ -92,7 +92,7 @@ impl SearchMetrics {
             "nps": self.nps,
             "tablebase_hits": self.tablebase_hits,
             "engine_time_ms": self.engine_time_ms,
-            "elapsed_ms": (!self.reason.is_empty()).then_some(self.elapsed_ms),
+            "elapsed_ms": (!self.reason.is_empty() || self.elapsed_ms > 0 || self.engine_time_ms.is_some()).then_some(self.elapsed_ms),
             "requested_depth": self.requested_depth,
             "budget_ms": self.budget_ms,
             "pv": self.principal_variation,
@@ -796,7 +796,6 @@ impl EngineProcess {
             },
             ponder_move: None,
         };
-        let mut last_report = None;
         loop {
             let now = Instant::now();
             let reason = if cancelled.load(Ordering::Acquire) {
@@ -841,13 +840,9 @@ impl EngineProcess {
                     analysis.score = Some(score)
                 }
                 analysis.metrics.update(&parts);
-                let now = Instant::now();
-                if analysis.depth > 0
-                    && last_report.is_none_or(|last| now - last >= Duration::from_millis(65))
-                {
-                    analysis.metrics.elapsed_ms = milliseconds(now - started);
+                if analysis.depth > 0 {
+                    analysis.metrics.elapsed_ms = milliseconds(started.elapsed());
                     progress(&analysis);
-                    last_report = Some(now);
                 }
             }
             if parts.first() == Some(&"bestmove") {

@@ -40,7 +40,8 @@ struct State {
     engine_fallback: Option<String>,
     search_sequence: u64,
     search_identity: Option<(u64, String)>,
-    search_live: bool,
+    search_phase: Option<&'static str>,
+    search_published: Option<std::time::Instant>,
     startup_ms: Option<u64>,
     ponder: PonderStatus,
     benchmark: Option<Value>,
@@ -89,7 +90,8 @@ impl Default for State {
             engine_fallback: None,
             search_sequence: 0,
             search_identity: None,
-            search_live: false,
+            search_phase: None,
+            search_published: None,
             startup_ms: None,
             ponder: PonderStatus::default(),
             benchmark: None,
@@ -195,7 +197,7 @@ fn clear_game(state: &mut State, color: Option<Color>) {
     state.game_result = None;
     state.new_game_hint = false;
     state.search_identity = None;
-    state.search_live = false;
+    state.search_phase = None;
     state.timing = None;
     state.recognition = ScanState::default();
     state.turn_confirmed = false;
@@ -203,6 +205,22 @@ fn clear_game(state: &mut State, color: Option<Color>) {
     state.rule50_known = false;
     state.confirmed_source = None;
 }
+fn publish_search(state: &mut State, analysis: &Analysis) -> bool {
+    state.ponder.active = false;
+    let now = std::time::Instant::now();
+    if state
+        .search_published
+        .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_millis(65))
+    {
+        return false;
+    }
+    state.search_published = Some(now);
+    let mut progress = analysis.clone();
+    progress.metrics.reason = "";
+    state.analysis = Some(progress);
+    true
+}
+
 fn update_ponder(state: &mut State, status: PonderStatus) {
     state.history.record_ponder(
         status.hits.saturating_sub(state.ponder.hits),
@@ -439,7 +457,7 @@ impl Session {
             "engine_fallback":s.engine_fallback,
             "recent_moves":if s.capture_ready && s.history_valid { s.history.recent_moves() } else { vec![] },
             "search_identity":s.search_identity.as_ref().map(|(generation,fen)|json!({
-                "generation":generation,"sequence":s.search_sequence,"fen":fen,"live":s.search_live
+                "generation":generation,"sequence":s.search_sequence,"fen":fen,"phase":s.search_phase,"live":s.search_phase == Some("searching")
                     && *generation==self.generation.load(Ordering::Acquire) && s.busy
             })),
             "ponder_hits":s.ponder.hits, "ponder_misses":s.ponder.misses,
@@ -806,7 +824,9 @@ impl Session {
         self.cancel();
         self.generation.fetch_add(1, Ordering::AcqRel);
         s.auto_mode = false;
-        s.search_live = false;
+        if s.search_phase == Some("searching") {
+            s.search_phase = Some("interrupted");
+        }
         s.ponder.active = false;
         s.recognition.pause();
         if s.input_in_flight {
@@ -925,7 +945,9 @@ impl Session {
                     state.status = "Stopped".into();
                 }
                 state.busy = false;
-                state.search_live = false;
+                if state.search_phase == Some("searching") {
+                    state.search_phase = Some("interrupted");
+                }
                 log::info!(target:"session","{operation} generation {id} ended after {:?}: {}",started.elapsed(),state.status);
                 state.auto_mode = false;
                 if state.input_in_flight {
@@ -1169,13 +1191,12 @@ impl Session {
                 state.status = "Playing move...".into();
             }
             Progress::Analysis(analysis) => {
-                state.status = format!("Processing... Depth {}/{target_depth}", analysis.depth);
-                state.search_live = true;
-                state.ponder.active = false;
-                state.analysis = Some(analysis);
+                if publish_search(&mut state, &analysis) {
+                    state.status = format!("Processing... Depth {}/{target_depth}", analysis.depth);
+                }
             }
             Progress::Candidate(analysis) => {
-                state.search_live = false;
+                state.search_phase = Some("completed");
                 state.ponder.active = false;
                 state.analysis = Some(analysis);
             }
@@ -1188,7 +1209,8 @@ impl Session {
                 state.analysis = None;
                 state.search_sequence = state.search_sequence.wrapping_add(1);
                 state.search_identity = Some((id, position.fen.clone()));
-                state.search_live = false;
+                state.search_phase = Some("searching");
+                state.search_published = None;
                 state.timing = None;
                 let live = state.engine_preferences.profile != "bullet";
                 if state.authorized_game && state.history_valid && state.rule50_known {
@@ -1450,7 +1472,8 @@ impl Session {
                 };
                 state.search_sequence = state.search_sequence.wrapping_add(1);
                 state.search_identity = Some((id, fen.clone()));
-                state.search_live = false;
+                state.search_phase = Some("searching");
+                state.search_published = None;
                 (fen, state.settings.depth, state.engine_preferences.clone())
             };
             let mut engine = lock(&session.engine);
@@ -1465,9 +1488,9 @@ impl Session {
                 engine.get_best_move_with_info(depth, &fen, &session.cancelled, |analysis| {
                     let mut state = lock(&session.state);
                     if session.generation.load(Ordering::Acquire) == id {
-                        state.status = format!("Processing... Depth {}", analysis.depth);
-                        state.search_live = true;
-                        state.analysis = Some(analysis.clone());
+                        if publish_search(&mut state, analysis) {
+                            state.status = format!("Processing... Depth {}", analysis.depth);
+                        }
                     }
                 });
             match result {
@@ -1481,6 +1504,7 @@ impl Session {
                     } else {
                         state.status = "No legal moves in this position".into();
                     }
+                    state.search_phase = Some("completed");
                     state.analysis = Some(analysis);
                     Ok(())
                 }
