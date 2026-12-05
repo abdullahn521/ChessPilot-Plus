@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="chesspilot_icon_background">#237A52</color>
+    <color name="plynova_icon_background">#171420</color>
+    <color name="plynova_launch_background">#121018</color>
 </resources>
