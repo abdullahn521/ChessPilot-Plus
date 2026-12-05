@@ -48,6 +48,29 @@ pub fn request(value: Value) -> Result<Value, String> {
             log::error!(target:"frontend","{message}");
             return Ok(json!({"recorded":true}));
         }
+        #[cfg(target_os = "android")]
+        "overlay_surfaces" => {
+            let epoch = value["epoch"].as_u64().ok_or("Expected capture epoch")?;
+            let rect = |key: &str| -> Result<Option<[i32; 4]>, String> {
+                if value[key].is_null() {
+                    return Ok(None);
+                }
+                let values = value[key]
+                    .as_array()
+                    .filter(|values| values.len() == 4)
+                    .ok_or("Expected four overlay coordinates")?;
+                let mut result = [0; 4];
+                for (index, field) in values.iter().enumerate() {
+                    result[index] = field
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .ok_or("Invalid overlay coordinate")?;
+                }
+                Ok(Some(result))
+            };
+            crate::android::bridge().overlay_pair(epoch, [rect("controls")?, rect("panel")?])?;
+            return Ok(json!({}));
+        }
         "open_log_folder" => {
             crate::diagnostics::open_folder()?;
             return Ok(json!({"opened":true}));
@@ -57,7 +80,9 @@ pub fn request(value: Value) -> Result<Value, String> {
     if command == "open" {
         crate::diagnostics::ensure();
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let session = Arc::new(Session::default());
+        let session = Arc::new(Session::open(
+            value.get("storage").and_then(Value::as_str).map(Into::into),
+        ));
         let snapshot = session.snapshot();
         registry()
             .lock()
@@ -81,8 +106,24 @@ pub fn request(value: Value) -> Result<Value, String> {
     }
     match command {
         "status" => {}
+        "tablebase_take" => return Ok(json!({"job":session.take_tablebase()})),
+        "tablebase_complete" => {
+            session.complete_tablebase(
+                value["token"].as_u64().ok_or("Expected request token")?,
+                value["status"].as_u64().unwrap_or(0),
+                &value["response"],
+            );
+            return Ok(json!({}));
+        }
+        "history" => return Ok(json!({"games":session.history_index()})),
+        "game" => return session.game(value["id"].as_u64().ok_or("Expected game ID")?),
+        "delete_game" => session.delete_game(value["id"].as_u64().ok_or("Expected game ID")?),
         "configure" => session.configure(&value)?,
         "new_game" => session.new_game(&value)?,
+        "authorize_game" => session.authorize_game()?,
+        "scan_board" => session.scan_board(false)?,
+        "calibrate_board" => session.scan_board(true)?,
+        "benchmark_engine" => session.benchmark_engine()?,
         "initialize_engine" => session.initialize_engine(&value)?,
         "initialize" => session.initialize(&value, true)?,
         "initialize_capture" => session.initialize_capture(&value)?,

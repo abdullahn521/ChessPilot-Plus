@@ -120,7 +120,7 @@ struct State {
     action: Option<Action>,
     cancellations: u64,
     frame_requested: bool,
-    overlay: Option<[i32; 4]>,
+    overlay: [Option<[i32; 4]>; 2],
     frame_not_before: Option<Instant>,
     overlay_revision: u64,
     error: Option<String>,
@@ -178,7 +178,7 @@ impl Bridge {
         s.frame = None;
         s.action = None;
         s.error = None;
-        s.overlay = None;
+        s.overlay = [None; 2];
         s.frame_not_before = None;
         s.frame_requested = false;
         self.changed.notify_all();
@@ -218,7 +218,7 @@ impl Bridge {
         if s.frame_not_before.is_some_and(|cutoff| at < cutoff) {
             return Ok(());
         }
-        if let Some(rect) = s.overlay {
+        for rect in s.overlay.into_iter().flatten() {
             image.mask(rect.map(|n| n as usize), 45)?;
         }
         s.frame = Some(Arc::new(Frame { image, at }));
@@ -227,12 +227,20 @@ impl Bridge {
         Ok(())
     }
     pub fn overlay(&self, epoch: u64, rect: Option<[i32; 4]>) -> Result<(), String> {
+        self.overlay_pair(epoch, [rect, None])
+    }
+
+    pub fn overlay_pair(&self, epoch: u64, mut rects: [Option<[i32; 4]>; 2]) -> Result<(), String> {
         let mut s = self
             .state
             .lock()
             .map_err(|_| "Android bridge unavailable")?;
         let (width, height) = Self::check(&s, epoch)?;
-        let rect = if let Some([left, top, right, bottom]) = rect {
+        for rect in &mut rects {
+            let Some([left, top, right, bottom]) = *rect else {
+                continue;
+            };
+
             if left >= right || top >= bottom {
                 return Err("Invalid overlay bounds".into());
             }
@@ -242,13 +250,11 @@ impl Bridge {
                 right.clamp(0, width as i32),
                 bottom.clamp(0, height as i32),
             ];
-            (clipped[0] < clipped[2] && clipped[1] < clipped[3]).then_some(clipped)
-        } else {
-            None
-        };
-        if s.overlay != rect {
+            *rect = (clipped[0] < clipped[2] && clipped[1] < clipped[3]).then_some(clipped);
+        }
+        if s.overlay != rects {
             s.overlay_revision = s.overlay_revision.wrapping_add(1);
-            s.overlay = rect;
+            s.overlay = rects;
             s.frame_not_before = Some(Instant::now());
             s.frame = None;
             s.frame_requested = true;
@@ -309,7 +315,10 @@ impl Bridge {
             return None;
         }
         if a.overlay_revision != revision
-            || overlay.is_some_and(|rect| intersects(rect, a.start, a.end))
+            || overlay
+                .into_iter()
+                .flatten()
+                .any(|rect| intersects(rect, a.start, a.end))
         {
             a.outcome = Some(1);
             self.changed.notify_all();
@@ -333,7 +342,9 @@ impl Bridge {
                     && a.overlay_revision == s.overlay_revision
                     && !s
                         .overlay
-                        .is_some_and(|rect| intersects(rect, a.start, a.end))
+                        .into_iter()
+                        .flatten()
+                        .any(|rect| intersects(rect, a.start, a.end))
             })
     }
     /// 0=completed, 1=rejected before dispatch, 2=cancelled/uncertain after dispatch.
@@ -380,7 +391,11 @@ impl Bridge {
             ));
         }
         points(width, height, start, end)?;
-        if s.overlay.is_some_and(|rect| intersects(rect, start, end)) {
+        if s.overlay
+            .into_iter()
+            .flatten()
+            .any(|rect| intersects(rect, start, end))
+        {
             return Err(fail(
                 "Move floating controls away from the gesture path".into(),
             ));
@@ -491,7 +506,7 @@ impl Capture for AndroidCapture {
         if s.overlay_revision != self.revision.load(Ordering::Acquire) {
             return Err("Floating controls changed during observation".into());
         }
-        if s.overlay.is_some_and(|[l, t, r, b]| {
+        if s.overlay.into_iter().flatten().any(|[l, t, r, b]| {
             geometry.x < r as f64
                 && geometry.y < b as f64
                 && geometry.x + geometry.square_size * 8. > l as f64

@@ -1,4 +1,4 @@
-use chesspilot_runtime::engine::{EngineService, Score, Timeouts};
+use chesspilot_runtime::engine::{EngineService, Score, SearchMode, Timeouts};
 use std::{
     io::{self, BufRead, Write},
     process::Command,
@@ -60,7 +60,14 @@ fn fake_engine() {
                     println!("readyok");
                 }
             }
-            "stop" if mode == "stop" => println!("bestmove e2e4"),
+            "stop" if matches!(mode.as_str(), "stop" | "adaptive" | "swing") => println!("bestmove e2e4"),
+            _ if line.starts_with("go movetime ") => {
+                let root = if mode == "swing" { "d2d4" } else { "e2e4" };
+                println!("info depth 5 score cp 20 pv e2e4");
+                println!("info depth 6 score cp 30 pv {root}");
+                println!("info depth 7 seldepth 10 score cp 22 nodes 11000 nps 220000 time 50 tbhits 0 pv e2e4");
+            }
+
             "d" => {
                 if mode != "no_fen" {
                     println!("Fen: {AFTER}");
@@ -92,6 +99,28 @@ fn fake_engine() {
         io::stdout().flush().unwrap();
     }
 }
+#[test]
+fn adaptive_early_stop_requires_agreement_between_completed_iterations() {
+    let cancel = AtomicBool::new(false);
+    let mut stable = service("adaptive");
+    stable.mode = SearchMode::Adaptive {
+        minimum_ms: 50,
+        maximum_ms: 180,
+    };
+    let first = stable.get_best_move(10, START, &cancel, |_, _| {}).unwrap();
+    assert_eq!(first.metrics.reason, "stable");
+    assert!(first.metrics.elapsed_ms >= 50);
+    assert_eq!(first.metrics.selective_depth, Some(10));
+
+    let mut unstable = service("swing");
+    unstable.mode = stable.mode;
+    let second = unstable
+        .get_best_move(10, START, &cancel, |_, _| {})
+        .unwrap();
+    assert_eq!(second.metrics.reason, "budget");
+    assert!(second.metrics.elapsed_ms > first.metrics.elapsed_ms);
+}
+
 #[test]
 fn file_logging_does_not_block_a_flooded_stderr_pipe() {
     let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -5,7 +5,11 @@ use crate::{
     controller::KnownPosition,
     desktop::CaptureBounds,
     engine::{Analysis, EngineService, Score, Timeouts},
+    history::History,
+    preferences::EnginePreferences,
     resources,
+    storage::Storage,
+    tablebase::Tablebase,
     vision::{BoardReader, OnnxPredictor},
 };
 use chesspilot_core::{
@@ -28,6 +32,12 @@ static DESKTOP_INPUT_OWNER: Mutex<()> = Mutex::new(());
 
 struct State {
     settings: Settings,
+    engine_preferences: EnginePreferences,
+    engine_name: Option<String>,
+    startup_ms: Option<u64>,
+    ponder_counts: (u32, u32),
+    benchmark: Option<Value>,
+    timing: Option<Value>,
     castling_preferences: (bool, bool),
     game: GameState,
     busy: bool,
@@ -43,6 +53,16 @@ struct State {
     input_in_flight: bool,
     confirmed_source: Option<CaptureBounds>,
     download: Option<Value>,
+    authorized_game: bool,
+    bottom_convention: bool,
+    manual_color: bool,
+    orientation: Option<Color>,
+    turn_confirmed: bool,
+    board_missing: bool,
+    calibration: Option<([usize; 4], usize, usize)>,
+    new_game_hint: bool,
+    history: History,
+    tablebase: Tablebase,
 }
 impl Default for State {
     fn default() -> Self {
@@ -50,6 +70,12 @@ impl Default for State {
         Self {
             castling_preferences: (settings.kingside, settings.queenside),
             settings,
+            engine_preferences: EnginePreferences::default(),
+            engine_name: None,
+            startup_ms: None,
+            ponder_counts: (0, 0),
+            benchmark: None,
+            timing: None,
             game: GameState::default(),
             busy: false,
             operation: None,
@@ -64,6 +90,16 @@ impl Default for State {
             input_in_flight: false,
             confirmed_source: None,
             download: None,
+            authorized_game: !cfg!(target_os = "android"),
+            bottom_convention: false,
+            manual_color: false,
+            orientation: None,
+            turn_confirmed: false,
+            board_missing: false,
+            calibration: None,
+            new_game_hint: false,
+            history: History::default(),
+            tablebase: Tablebase::default(),
         }
     }
 }
@@ -75,6 +111,7 @@ pub struct Session {
     closed: AtomicBool,
     generation: AtomicU64,
     worker: Mutex<Option<JoinHandle<()>>>,
+    storage: Option<Storage>,
 }
 impl Default for Session {
     fn default() -> Self {
@@ -86,6 +123,7 @@ impl Default for Session {
             closed: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             worker: Mutex::new(None),
+            storage: None,
         }
     }
 }
@@ -110,12 +148,18 @@ fn known_position(state: &State) -> Option<KnownPosition> {
     })
 }
 fn clear_game(state: &mut State, color: Option<Color>) {
+    state.history.finish(state.game_result);
+    state.tablebase.clear_position();
     state.game = GameState {
         color_indicator: color,
         move_mode: state.settings.move_mode,
         ..GameState::default()
     };
     state.game_result = None;
+    state.new_game_hint = false;
+    state.timing = None;
+    state.board_missing = false;
+    state.turn_confirmed = false;
     state.history_valid = false;
     state.confirmed_source = None;
 }
@@ -136,18 +180,48 @@ fn sync_castling(state: &mut State) {
 }
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 fn confirm(state: &mut State, position: KnownPosition) -> Result<(), String> {
+    if !state.game.last_fen.is_empty() {
+        state.history.start(
+            &state.game.last_fen,
+            state.engine_preferences.profile,
+            state.engine_name.clone(),
+            state
+                .game
+                .color_indicator
+                .map(|color| color.fen().to_owned()),
+        );
+        state
+            .history
+            .observe(&state.game.last_fen, &position.fen, None);
+    }
     state.game.update_last_fen_for_color(&position.fen)?;
     state.game.last_fen = position.fen;
     sync_castling(state);
     state.game.geometry = Some(position.geometry);
     state.confirmed_source = Some(position.source);
     state.history_valid = true;
+    state.board_missing = false;
+    state.turn_confirmed = true;
     state.input_in_flight = false;
     Ok(())
 }
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 fn played(state: &mut State, outcome: MoveOutcome) -> Result<(), String> {
     if let Some(position) = outcome.position() {
+        if !state.game.last_fen.is_empty() {
+            state.history.start(
+                &state.game.last_fen,
+                state.engine_preferences.profile,
+                state.engine_name.clone(),
+                state
+                    .game
+                    .color_indicator
+                    .map(|color| color.fen().to_owned()),
+            );
+            state
+                .history
+                .observe(&state.game.last_fen, &position.fen, Some(&outcome.analysis));
+        }
         confirm(state, position)?;
         let value = outcome.analysis.best_move.as_deref().unwrap_or("");
         state.status = format!("Best Move: {value}\nMove Played: {value}");
@@ -192,22 +266,108 @@ fn move_failed(state: &mut State, error: &crate::controller::PlayError) {
         )
     {
         state.history_valid = false;
+        state.turn_confirmed = false;
     }
 }
 impl Session {
+    pub fn open(storage: Option<PathBuf>) -> Self {
+        let mut session = Self::default();
+        if let Some(path) = storage.filter(|p| p.is_absolute()) {
+            let (store, data) = Storage::open(path);
+            if data["schema"] == 1 {
+                if data["preferences"].is_object() {
+                    let _ = session.configure(&data["preferences"]);
+                }
+                let mut state = lock(&session.state);
+                state.history.restore(&data["history"]);
+                state.calibration = serde_json::from_value(data["calibration"].clone())
+                    .ok()
+                    .filter(|(r, w, h): &([usize; 4], usize, usize)| {
+                        r[0] < r[2]
+                            && r[1] < r[3]
+                            && r[2] <= *w
+                            && r[3] <= *h
+                            && *w <= 8192
+                            && *h <= 8192
+                    });
+            }
+            session.storage = Some(store);
+        }
+        session
+    }
+
+    fn save(&self, state: &State) {
+        if let Some(storage) = &self.storage {
+            let mut preferences = state.engine_preferences.snapshot();
+            preferences["depth"] = json!(state.settings.depth);
+            preferences["delay"] = json!(state.settings.screenshot_delay);
+            preferences["mode"] = json!(if state.settings.move_mode == MoveMode::Drag {
+                "drag"
+            } else {
+                "click"
+            });
+            preferences["kingside"] = json!(state.castling_preferences.0);
+            preferences["queenside"] = json!(state.castling_preferences.1);
+            preferences["bottom_convention"] = json!(state.bottom_convention);
+            storage
+                .save(json!({"schema":1,"preferences":preferences,"history":state.history.list()}));
+        }
+    }
+
+    pub fn history_index(&self) -> Value {
+        lock(&self.state).history.index()
+    }
+    pub fn game(&self, id: u64) -> Result<Value, String> {
+        lock(&self.state)
+            .history
+            .get(id)
+            .ok_or_else(|| "Saved game not found".into())
+    }
+    pub fn delete_game(&self, id: u64) {
+        let mut state = lock(&self.state);
+        state.history.delete(id);
+        self.save(&state);
+    }
+
+    pub fn take_tablebase(&self) -> Value {
+        lock(&self.state)
+            .tablebase
+            .take(self.generation.load(Ordering::Acquire))
+    }
+    pub fn complete_tablebase(&self, token: u64, status: u64, response: &Value) {
+        lock(&self.state).tablebase.finish(
+            token,
+            status,
+            response,
+            self.generation.load(Ordering::Acquire),
+        );
+    }
+
     pub fn snapshot(&self) -> Value {
         let s = lock(&self.state);
-        json!({"depth":s.settings.depth,"delay":s.settings.screenshot_delay,
+        let mut value = json!({"depth":s.settings.depth,"delay":s.settings.screenshot_delay,
             "mode":if s.settings.move_mode==MoveMode::Drag {"drag"} else {"click"},
             "kingside":s.settings.kingside,"queenside":s.settings.queenside,
             "color":s.game.color_indicator.map(Color::fen),"busy":s.busy,"operation":s.operation,"status":s.status,
             "game_result":s.game_result,
             "engine_ready":s.engine_ready,"capture_ready":s.capture_ready,"automation_ready":s.capture_ready && crate::desktop::SUPPORTED,
             "confirmed_fen":if s.game.last_fen.is_empty(){None}else{Some(&s.game.last_fen)},
-            "auto_mode":s.auto_mode,"auto_available":s.game_result.is_none() && s.engine_ready && s.capture_ready && s.game.color_indicator.is_some(),
-            "generation":self.generation.load(Ordering::Acquire),"error":s.error,
-            "download":s.download,
-            "analysis":s.analysis.as_ref().map(|a|json!({"best_move":a.best_move,"updated_fen":a.updated_fen,"depth":a.depth,"score":score(a.score),"stopped":a.stopped}))})
+            "auto_mode":s.auto_mode,"auto_available":s.game_result.is_none() && s.engine_ready && s.capture_ready && s.game.color_indicator.is_some() && s.authorized_game && (!cfg!(target_os = "android") || s.turn_confirmed),
+            "generation":self.generation.load(Ordering::Acquire),"error":s.error,"download":s.download});
+        let extra = json!({
+            "search":s.engine_preferences.snapshot(), "tablebase":s.tablebase.snapshot(),
+            "authorized_game":s.authorized_game, "orientation":s.orientation.map(Color::fen),
+            "bottom_convention":s.bottom_convention, "turn_confirmed":s.turn_confirmed,
+            "manual_color":s.manual_color, "new_game_hint":s.new_game_hint,
+            "engine_name":s.engine_name, "startup_ms":s.startup_ms, "benchmark":s.benchmark,"timing":s.timing,
+            "ponder_hits":s.ponder_counts.0, "ponder_misses":s.ponder_counts.1,
+            "board":s.game.geometry.zip(s.confirmed_source).map(|(g,c)|json!({"left":g.x + f64::from(c.x),"top":g.y + f64::from(c.y),"size":g.square_size*8.0})),
+            "analysis":s.analysis.as_ref().map(|a|json!({"best_move":a.best_move,"updated_fen":a.updated_fen,"depth":a.depth,"score":score(a.score),"stopped":a.stopped,"metrics":a.metrics.snapshot()}))
+        });
+        if let (Value::Object(values), Value::Object(extra)) = (&mut value, extra) {
+            values.extend(extra);
+        }
+        value
     }
     pub fn configure(&self, args: &Value) -> Result<(), String> {
         let mut s = lock(&self.state);
@@ -215,8 +375,25 @@ impl Session {
             return Err("Session is closed".into());
         }
         let mut settings = s.settings.clone();
+        let engine_preferences = s.engine_preferences.update(args)?;
+        let cloud = args
+            .get("cloud_tablebase")
+            .map(|v| v.as_bool().ok_or("Expected cloud boolean"))
+            .transpose()?;
         let mut castling_preferences = s.castling_preferences;
         let mut color = s.game.color_indicator;
+        let bottom = args
+            .get("bottom_convention")
+            .map(|v| v.as_bool().ok_or("Expected bottom convention boolean"))
+            .transpose()?;
+        let turn = args
+            .get("turn_confirmed")
+            .map(|v| v.as_bool().ok_or("Expected turn boolean"))
+            .transpose()?;
+        if (bottom.is_some() || turn.is_some()) && s.busy {
+            return Err("Stop before changing recognition settings".into());
+        }
+
         if let Some(value) = args.get("depth") {
             settings.depth = value
                 .as_u64()
@@ -254,7 +431,10 @@ impl Session {
                 )?)
             };
         }
-        if color != s.game.color_indicator || settings != s.settings {
+        if color != s.game.color_indicator
+            || settings != s.settings
+            || engine_preferences != s.engine_preferences
+        {
             s.auto_mode = false;
             if s.input_in_flight {
                 s.history_valid = false;
@@ -272,7 +452,27 @@ impl Session {
         if color != s.game.color_indicator {
             clear_game(&mut s, color);
         }
+        if let Some(bottom) = bottom {
+            s.bottom_convention = bottom;
+            if bottom {
+                s.manual_color = false;
+            }
+            if !s.manual_color {
+                s.game.color_indicator = if bottom { s.orientation } else { None };
+            }
+            color = s.game.color_indicator;
+        }
+        if args.get("color").is_some() {
+            s.manual_color = color.is_some();
+        }
+        if let Some(turn) = turn {
+            s.turn_confirmed = turn;
+        }
         s.settings = settings;
+        s.engine_preferences = engine_preferences;
+        if let Some(cloud) = cloud {
+            s.tablebase.configure(cloud);
+        }
         s.castling_preferences = castling_preferences;
         s.error = None;
         s.game.color_indicator = color;
@@ -286,6 +486,7 @@ impl Session {
             }
             .into();
         }
+        self.save(&s);
         Ok(())
     }
     pub fn new_game(&self, args: &Value) -> Result<(), String> {
@@ -306,7 +507,14 @@ impl Session {
         #[cfg(target_os = "android")]
         crate::android::bridge().reset_game()?;
         self.generation.fetch_add(1, Ordering::AcqRel);
+        let was_suggested = state.new_game_hint;
         clear_game(&mut state, color);
+        if args.get("color").is_some() {
+            state.manual_color = color.is_some();
+        }
+        if was_suggested {
+            state.orientation = None;
+        }
         (state.settings.kingside, state.settings.queenside) = state.castling_preferences;
         state.analysis = None;
         state.error = None;
@@ -317,8 +525,145 @@ impl Session {
             "Choose your color"
         }
         .into();
+        self.save(&state);
         Ok(())
     }
+    pub fn authorize_game(&self) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        if matches!(state.operation, Some("play" | "auto")) {
+            return Err("Stop before authorizing a new shared board".into());
+        }
+        state.authorized_game = true;
+        Ok(())
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    pub fn scan_board(self: &Arc<Self>, calibrate: bool) -> Result<(), String> {
+        {
+            let state = lock(&self.state);
+            if !state.capture_ready || !state.authorized_game {
+                return Err("Share a permitted board before scanning".into());
+            }
+        }
+        self.launch("scan", move |session, id| {
+            use crate::{desktop, recognition};
+            use std::time::Duration;
+
+            let previous = lock(&session.state).game.last_fen.clone();
+            let mut vision = lock(&session.vision);
+            let reader = vision.as_mut().ok_or("Board detector is unavailable")?;
+            let (mut capture, _) = desktop::open()?;
+            if calibrate {
+                reader.calibrate(None);
+            }
+            let mut consensus = None;
+            for index in 0..3 {
+                if index != 0 {
+                    thread::sleep(Duration::from_millis(170));
+                }
+                if session.cancelled.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                let raw =
+                    desktop::capture_positions(&mut capture, reader, true, &session.cancelled)?;
+                let Some((board, orientation)) = recognition::orient(&raw, Some(&previous))? else {
+                    let mut state = lock(&session.state);
+                    if session.generation.load(Ordering::Acquire) == id {
+                        state.board_missing = true;
+                        state.orientation = None;
+                    }
+                    return Err("Board not visible".into());
+                };
+                desktop::Capture::validate_board(&capture, board.geometry)?;
+                if let Some((last, _, source, timestamp)) = &consensus {
+                    let last: &chesspilot_core::detection::DetectedBoard = last;
+                    if last.fen != board.fen
+                        || (last.geometry.x - board.geometry.x).abs() > 6.0
+                        || (last.geometry.y - board.geometry.y).abs() > 6.0
+                        || (last.geometry.square_size - board.geometry.square_size).abs() > 1.0
+                        || *source != raw.source
+                        || *timestamp >= raw.captured_at
+                    {
+                        return Err("Board is changing. Hold it steady and scan again.".into());
+                    }
+                }
+                consensus = Some((board, orientation, raw.source, raw.captured_at));
+            }
+            let (board, orientation, source, _) = consensus.unwrap();
+            let mut state = lock(&session.state);
+            if session.generation.load(Ordering::Acquire) != id {
+                return Ok(());
+            }
+            let initial = orientation.is_some()
+                && recognition::placement(&board.fen)
+                    == recognition::placement(recognition::INITIAL);
+            let different = recognition::placement(&previous) != recognition::placement(&board.fen);
+            if initial && different && !previous.is_empty() {
+                if recognition::can_reset(
+                    state.game_result.is_some(),
+                    state.board_missing,
+                    &previous,
+                ) {
+                    #[cfg(target_os = "android")]
+                    crate::android::bridge().reset_game()?;
+                    let color = state.game.color_indicator;
+                    clear_game(&mut state, color);
+                    (state.settings.kingside, state.settings.queenside) =
+                        state.castling_preferences;
+                    state.analysis = None;
+                    session.generation.fetch_add(1, Ordering::AcqRel);
+                    session.save(&state);
+                } else {
+                    state.new_game_hint = true;
+                    state.turn_confirmed = false;
+                    state.status = "New game? Confirm to reset.".into();
+                    return Ok(());
+                }
+            }
+            state.orientation = orientation;
+            state.board_missing = false;
+            state.game.geometry = Some(board.geometry);
+            state.confirmed_source = Some(source);
+            if state.bottom_convention && !state.manual_color {
+                state.game.color_indicator = orientation;
+            }
+            if initial {
+                state.turn_confirmed = true;
+            }
+            if calibrate {
+                let g = board.geometry;
+                let margin = g.square_size * 0.45;
+                let rect = [
+                    (g.x - margin).floor().max(0.0) as usize,
+                    (g.y - margin).floor().max(0.0) as usize,
+                    (g.x + g.square_size * 8.0 + margin)
+                        .ceil()
+                        .min(source.width as f64) as usize,
+                    (g.y + g.square_size * 8.0 + margin)
+                        .ceil()
+                        .min(source.height as f64) as usize,
+                ];
+                state.calibration = Some((rect, source.width, source.height));
+                reader.calibrate(state.calibration);
+                session.save(&state);
+            }
+            state.status = if calibrate {
+                "Board region calibrated"
+            } else if orientation.is_some() {
+                "Board orientation verified"
+            } else {
+                "Board detected. Confirm the side and turn if needed."
+            }
+            .into();
+            Ok(())
+        })
+    }
+
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    pub fn scan_board(self: &Arc<Self>, _calibrate: bool) -> Result<(), String> {
+        Err("Board capture is unavailable on this platform".into())
+    }
+
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         #[cfg(target_os = "android")]
@@ -329,6 +674,7 @@ impl Session {
         self.stop_locked(&mut s);
     }
     fn stop_locked(&self, s: &mut State) {
+        s.tablebase.clear_position();
         self.cancel();
         self.generation.fetch_add(1, Ordering::AcqRel);
         s.auto_mode = false;
@@ -342,6 +688,15 @@ impl Session {
         let mut s = lock(&self.state);
         self.stop_locked(&mut s);
         s.capture_ready = false;
+        s.tablebase.clear_position();
+        s.authorized_game = !cfg!(target_os = "android");
+        s.orientation = None;
+        s.turn_confirmed = false;
+        s.board_missing = false;
+        if reason.contains("changed") {
+            s.calibration = None;
+            self.save(&s);
+        }
         s.history_valid = false;
         s.status = "Capture stopped; reconnect to continue".into();
         s.error = Some(reason.chars().take(512).collect());
@@ -362,6 +717,14 @@ impl Session {
                 return Err("A native operation is already running".into());
             }
             if matches!(operation, "play" | "auto") {
+                if !state.authorized_game {
+                    return Err(
+                        "Confirm this is a local or engine-permitted game before sharing".into(),
+                    );
+                }
+                if cfg!(target_os = "android") && (!state.turn_confirmed || state.new_game_hint) {
+                    return Err("Scan the board or confirm the current turn before playing".into());
+                }
                 if !state.engine_ready || !state.capture_ready {
                     return Err("Initialize the engine and board capture first".into());
                 }
@@ -495,10 +858,14 @@ impl Session {
                 }
                 let old = lock(&session.engine).take();
                 drop(old);
+                let preferences = lock(&session.state).engine_preferences.clone();
                 let start = |path: &std::path::Path| -> Result<EngineService, String> {
                     let mut command=Command::new(path);
                     if let Some(directory)=&working_directory { command.current_dir(directory); }
                     let mut engine=EngineService::new(command,options.clone(),Timeouts::default()).map_err(|e|e.to_string())?;
+                    if cfg!(target_os = "android") {
+                        engine.tune(preferences.threads, preferences.hash, &session.cancelled).map_err(|e|e.to_string())?;
+                    }
                     engine.initialize(&session.cancelled).map_err(|e|e.to_string())?;
                     Ok(engine)
                 };
@@ -520,6 +887,8 @@ impl Session {
                     if session.generation.load(Ordering::Acquire) != id {
                         return Ok(());
                     }
+                    state.engine_name = engine.identity.clone();
+                    state.startup_ms = engine.startup_ms;
                     *lock(&session.engine) = Some(engine);
                     state.engine_ready = true;
                     state.status = "Stockfish ready".into();
@@ -549,7 +918,8 @@ impl Session {
         };
         let (model, runtime) = resources::vision_paths(path("model_path")?, path("runtime_path")?)
             .map_err(|e| e.to_string())?;
-        let reader = BoardReader::new(OnnxPredictor::load(&model, &runtime)?);
+        let mut reader = BoardReader::new(OnnxPredictor::load(&model, &runtime)?);
+        reader.calibrate(lock(&self.state).calibration);
         #[cfg(any(windows, target_os = "linux", target_os = "android"))]
         {
             use crate::desktop::Capture;
@@ -610,15 +980,48 @@ impl Session {
                     depth,
                     score,
                     stopped: false,
+                    metrics: Default::default(),
+                    ponder_move: None,
                 });
             }
             Progress::Candidate(analysis) => state.analysis = Some(analysis),
             Progress::Observed(position) => confirm(&mut state, position)?,
-            Progress::Played(outcome) => played(&mut state, outcome)?,
+            Progress::Position(position) => {
+                state.analysis = None;
+                state.timing = None;
+                let live = state.engine_preferences.profile != "bullet";
+                if state.authorized_game && state.history_valid {
+                    state.tablebase.consider(&position.fen, id, live);
+                }
+                if state.game.last_fen.is_empty() {
+                    confirm(&mut state, position)?;
+                }
+            }
+            Progress::Played(outcome) => {
+                played(&mut state, outcome)?;
+                if state.game_result.is_some() {
+                    let result = state.game_result;
+                    state.history.finish(result);
+                    self.save(&state);
+                }
+            }
+            Progress::Timing {
+                recognition_ms,
+                validation_ms,
+                confirmed_ms,
+            } => {
+                state.timing = Some(
+                    json!({"recognition_ms":recognition_ms,"validation_ms":validation_ms,
+                    "confirmed_ms":confirmed_ms,"generation":id}),
+                );
+            }
             Progress::Terminal => {
                 state.history_valid = false;
                 let score = state.analysis.as_ref().and_then(|analysis| analysis.score);
                 finish_game(&mut state, score);
+                let result = state.game_result;
+                state.history.finish(result);
+                self.save(&state);
             }
         }
         Ok(())
@@ -648,7 +1051,7 @@ impl Session {
                             ),
                         };
                     use crate::controller::{self, Automation, Perception};
-                    let (settings, color, position) = {
+                    let (settings, color, position, preferences, bottom) = {
                         let state = lock(&session.state);
                         if session.generation.load(Ordering::Acquire) != id {
                             return Ok(());
@@ -660,6 +1063,8 @@ impl Session {
                                 .color_indicator
                                 .ok_or("Choose your color first")?,
                             known_position(&state),
+                            state.engine_preferences.clone(),
+                            state.orientation,
                         )
                     };
                     let mut vision = lock(&session.vision);
@@ -667,6 +1072,7 @@ impl Session {
                     let mut source = Perception {
                         capture,
                         reader: vision.as_mut().ok_or("Board detector is unavailable")?,
+                        bottom,
                     };
                     let mut engine = lock(&session.engine);
                     let mut progress_error = None;
@@ -677,6 +1083,11 @@ impl Session {
                         }
                     };
                     let engine = engine.as_mut().ok_or("Engine is unavailable")?;
+                    engine.mode = preferences.mode;
+                    engine.pondering_enabled = preferences.ponder && !matches!(preferences.mode, crate::engine::SearchMode::Depth);
+                    if cfg!(target_os = "android") {
+                        engine.tune(preferences.threads, preferences.hash, &session.cancelled).map_err(|e| e.to_string())?;
+                    }
                     let result = if automatic {
                         controller::auto_play(
                             &mut source,
@@ -706,6 +1117,8 @@ impl Session {
                         )
                         .map(Some)
                     };
+                    let _ = engine.clear_ponder();
+                    lock(&session.state).ponder_counts = (engine.ponder_hits, engine.ponder_misses);
                     if let (Ok(Some(outcome)),Some(target))=(&result,return_target) {
                         if outcome.confirmed_fen.is_some() && !session.cancelled.load(Ordering::Acquire) {
                             if let Err(error)=input.return_pointer(target,&session.cancelled) {
@@ -721,7 +1134,15 @@ impl Session {
                         return Err(error);
                     }
                     match result {
-                        Ok(Some(outcome)) => played(&mut state, outcome),
+                        Ok(Some(outcome)) => {
+                            played(&mut state, outcome)?;
+                            if state.game_result.is_some() {
+                                let result = state.game_result;
+                                state.history.finish(result);
+                                session.save(&state);
+                            }
+                            Ok(())
+                        },
                         Ok(None) => Ok(()),
                         Err(error) => {
                             move_failed(&mut state, &error);
@@ -732,16 +1153,58 @@ impl Session {
             )
         }
     }
+    pub fn benchmark_engine(self: &Arc<Self>) -> Result<(), String> {
+        if !lock(&self.state).engine_ready {
+            return Err("Initialize Stockfish first".into());
+        }
+        self.launch("benchmark", move |session, id| {
+            let preferences = lock(&session.state).engine_preferences.clone();
+            let mut owner = lock(&session.engine);
+            let engine = owner.as_mut().ok_or("Engine is unavailable")?;
+            engine.tune(preferences.threads, preferences.hash, &session.cancelled)
+                .map_err(|error|error.to_string())?;
+            let previous = engine.mode;
+            engine.mode = crate::engine::SearchMode::Time(250);
+            let result = [
+                ("Opening", crate::recognition::INITIAL),
+                ("Middlegame", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"),
+                ("Endgame", "8/5pk1/6p1/7p/4P2P/5PP1/6K1/8 w - - 0 1"),
+            ].into_iter().map(|(position, fen)| {
+                let analysis = engine.get_best_move(15, fen, &session.cancelled, |_, _| {})
+                    .map_err(|error|error.to_string())?;
+                Ok(json!({"position":position,"elapsed_ms":analysis.metrics.elapsed_ms,
+                    "depth":analysis.depth,"nodes":analysis.metrics.nodes,"nps":analysis.metrics.nps,
+                    "threads":preferences.threads,"hash_mb":preferences.hash}))
+            }).collect::<Result<Vec<Value>, String>>();
+            engine.mode = previous;
+            let mut state = lock(&session.state);
+            if session.generation.load(Ordering::Acquire) == id {
+                state.benchmark = Some(json!(result?));
+                state.status = "Benchmark complete".into();
+            }
+            Ok(())
+        })
+    }
+
     pub fn analyze(self: &Arc<Self>, fen: String) -> Result<(), String> {
         if !lock(&self.state).engine_ready {
             return Err("Initialize Stockfish first".into());
         }
         self.launch("analyze", move |session, id| {
-            let depth = lock(&session.state).settings.depth;
-            let result = lock(&session.engine)
-                .as_mut()
-                .ok_or("Engine is unavailable")?
-                .get_best_move(depth, &fen, &session.cancelled, |depth, score_value| {
+            let (depth, preferences) = {
+                let state = lock(&session.state);
+                (state.settings.depth, state.engine_preferences.clone())
+            };
+            let mut engine = lock(&session.engine);
+            let engine = engine.as_mut().ok_or("Engine is unavailable")?;
+            engine.mode = preferences.mode;
+            if cfg!(target_os = "android") {
+                engine
+                    .tune(preferences.threads, preferences.hash, &session.cancelled)
+                    .map_err(|e| e.to_string())?;
+            }
+            let result =
+                engine.get_best_move(depth, &fen, &session.cancelled, |depth, score_value| {
                     let mut state = lock(&session.state);
                     if session.generation.load(Ordering::Acquire) == id {
                         state.status = format!("Processing... Depth {depth}");
@@ -751,6 +1214,8 @@ impl Session {
                             score: score_value,
                             depth,
                             stopped: false,
+                            metrics: Default::default(),
+                            ponder_move: None,
                         });
                     }
                 });
@@ -763,7 +1228,7 @@ impl Session {
                     if let Some(mv) = &analysis.best_move {
                         state.status = format!("Best move found: {mv}");
                     } else {
-                        finish_game(&mut state, analysis.score);
+                        state.status = "No legal moves in this position".into();
                     }
                     state.analysis = Some(analysis);
                     Ok(())
@@ -777,6 +1242,12 @@ impl Session {
             return;
         }
         self.stop();
+        {
+            let mut state = lock(&self.state);
+            let result = state.game_result;
+            state.history.finish(result);
+            self.save(&state);
+        }
         if let Some(worker) = lock(&self.worker).take() {
             let _ = worker.join();
         }
@@ -865,6 +1336,8 @@ mod tests {
                         score: Some(Score::Centipawns(0)),
                         depth: 10,
                         stopped: false,
+                        metrics: Default::default(),
+                        ponder_move: None,
                     });
                 }
                 played(
@@ -876,6 +1349,8 @@ mod tests {
                             score,
                             depth: 10,
                             stopped: false,
+                            metrics: Default::default(),
+                            ponder_move: None,
                         },
                         confirmed_fen: confirmed.then(|| "k7/1Q6/2K5/8/8/8/8/8 b - - 1 1".into()),
                         geometry: chesspilot_core::board::BoardGeometry::new(0., 0., 80.).unwrap(),
@@ -946,6 +1421,8 @@ mod tests {
                     depth: 10,
                     score: None,
                     stopped: false,
+                    metrics: Default::default(),
+                    ponder_move: None,
                 });
                 before = session.generation.load(Ordering::Acquire);
             }

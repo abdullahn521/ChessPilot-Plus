@@ -22,16 +22,29 @@ use std::{
 };
 
 pub trait BoardSource {
+    fn orientation(&self, color: Color) -> Color {
+        color
+    }
+
     fn observe(&mut self, color: Color, cancelled: &AtomicBool) -> Result<Observation, String>;
     fn raw(&mut self, cancelled: &AtomicBool) -> Result<RawObservation, String>;
 }
 pub struct Perception<'a, C, P> {
     pub capture: C,
     pub reader: &'a mut BoardReader<P>,
+    pub bottom: Option<Color>,
 }
 impl<C: Capture, P: Predictor> BoardSource for Perception<'_, C, P> {
+    fn orientation(&self, color: Color) -> Color {
+        self.bottom.unwrap_or(color)
+    }
     fn observe(&mut self, color: Color, cancelled: &AtomicBool) -> Result<Observation, String> {
-        desktop::observe(&mut self.capture, self.reader, color, cancelled)
+        desktop::observe(
+            &mut self.capture,
+            self.reader,
+            self.bottom.unwrap_or(color),
+            cancelled,
+        )
     }
     fn raw(&mut self, cancelled: &AtomicBool) -> Result<RawObservation, String> {
         desktop::capture_positions(&mut self.capture, self.reader, false, cancelled)
@@ -135,9 +148,33 @@ impl Analyzer for EngineService {
     }
 }
 pub trait History: Analyzer {
+    fn begin_ponder(
+        &mut self,
+        _before: &str,
+        _prediction: &str,
+        _cancelled: &AtomicBool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll_ponder(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     fn has_legal_moves(&mut self, fen: &str, cancelled: &AtomicBool) -> Result<bool, String>;
 }
 impl History for EngineService {
+    fn begin_ponder(
+        &mut self,
+        before: &str,
+        prediction: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<(), String> {
+        EngineService::begin_ponder(self, before, prediction, cancelled).map_err(|e| e.to_string())
+    }
+
+    fn poll_ponder(&mut self) -> Result<(), String> {
+        EngineService::poll_ponder(self).map_err(|e| e.to_string())
+    }
+
     fn has_legal_moves(&mut self, fen: &str, cancelled: &AtomicBool) -> Result<bool, String> {
         self.legal_moves(fen, cancelled)
             .map(|moves| !moves.is_empty())
@@ -197,9 +234,15 @@ pub enum Progress {
     Analysis(u32, Option<Score>),
     Candidate(Analysis),
     Observed(KnownPosition),
+    Position(KnownPosition),
     Played(MoveOutcome),
     Terminal,
     Dispatching,
+    Timing {
+        recognition_ms: u64,
+        validation_ms: u64,
+        confirmed_ms: u64,
+    },
 }
 #[derive(Clone)]
 pub struct KnownPosition {
@@ -467,7 +510,14 @@ fn castle(
     }
     check(cancelled)?;
     if let Some(current) = fallback {
-        dispatch(input, &current, color, rook_move, mode, cancelled)?;
+        dispatch(
+            input,
+            &current,
+            source.orientation(color),
+            rook_move,
+            mode,
+            cancelled,
+        )?;
         settle(input, mode, cancelled)?;
         return Ok(false);
     }
@@ -477,12 +527,13 @@ fn menu_choice(
     raw: &RawObservation,
     board: BoardGeometry,
     color: Color,
+    bottom: Color,
     mv: Move,
 ) -> Result<Option<Point>, PlayError> {
     let Some(wanted) = mv.promotion else {
         return Ok(None);
     };
-    let (_, square) = mv.indices(color);
+    let (_, square) = mv.indices(bottom);
     let target = board
         .center(square.0, square.1)
         .map_err(PlayError::Detection)?;
@@ -560,8 +611,8 @@ fn promote(
             if !same_geometry(reference.board.geometry, geometry) {
                 return Err(PlayError::GeometryChanged);
             }
-            if let Some(current) =
-                get_fen_from_position(color, &raw.boxes).map_err(PlayError::Detection)?
+            if let Some(current) = get_fen_from_position(source.orientation(color), &raw.boxes)
+                .map_err(PlayError::Detection)?
             {
                 if placement(&current.fen) == placement(expected) {
                     return Ok(true);
@@ -570,7 +621,8 @@ fn promote(
             if Instant::now() >= deadline {
                 break;
             }
-            if let Some(point) = menu_choice(&raw, geometry, color, mv)? {
+            if let Some(point) = menu_choice(&raw, geometry, color, source.orientation(color), mv)?
+            {
                 fresh(raw.captured_at)?;
                 check(cancelled)?;
                 let point = input
@@ -613,7 +665,7 @@ pub fn play(
     )
 }
 
-const STARTING_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const STARTING_FEN: &str = crate::recognition::INITIAL;
 
 fn untracked_fen(fen: &str, color: Color, android: bool) -> Result<String, PlayError> {
     if !android {
@@ -667,6 +719,8 @@ pub fn play_position(
                     score: None,
                     depth: 0,
                     stopped: false,
+                    metrics: Default::default(),
+                    ponder_move: None,
                 },
                 confirmed_fen: None,
                 geometry: known.geometry,
@@ -691,10 +745,14 @@ pub fn play_position(
     } else {
         None
     };
+    let recognition_start = Instant::now();
     let original = match (initial, &reconciled) {
         (Some(position), None) => position,
         _ => observe(source, input, color, cancelled)?,
     };
+    let recognition_ms = recognition_start.elapsed().as_millis() as u64;
+    let response_start = Instant::now();
+    let validation_start = Instant::now();
     let known_position = reconciled.as_ref().or(known_position);
     progress(Progress::Status("Analyzing board..."));
     let canonical_fen = if let Some(known) = known_position {
@@ -710,6 +768,12 @@ pub fn play_position(
     } else {
         untracked_fen(&original.board.fen, color, android)?
     };
+    let preparation_ms = validation_start.elapsed().as_millis() as u64;
+    progress(Progress::Position(KnownPosition {
+        fen: canonical_fen.clone(),
+        geometry: original.board.geometry,
+        source: original.source,
+    }));
     let fen = {
         let mut fields: Vec<_> = canonical_fen.split_whitespace().collect();
         // Preferences restrict analysis; the confirmed position keeps its actual rights.
@@ -740,6 +804,7 @@ pub fn play_position(
             source: original.source,
         });
     };
+    let validation_start = Instant::now();
     let mv = Move::parse(value).map_err(PlayError::Engine)?;
     let predicted = analysis
         .updated_fen
@@ -789,8 +854,16 @@ pub fn play_position(
     if placement(&original.board.fen) != placement(&current.board.fen) {
         return Err(PlayError::PositionChanged);
     }
+    let validation_ms = preparation_ms + validation_start.elapsed().as_millis() as u64;
     progress(Progress::Dispatching);
-    dispatch(input, &current, color, mv, settings.move_mode, cancelled)?;
+    dispatch(
+        input,
+        &current,
+        source.orientation(color),
+        mv,
+        settings.move_mode,
+        cancelled,
+    )?;
     let mut confirmed = false;
     if let Some(side) = side {
         confirmed = match castle(
@@ -836,6 +909,11 @@ pub fn play_position(
         expected.to_owned()
     };
     check(cancelled)?;
+    progress(Progress::Timing {
+        recognition_ms,
+        validation_ms,
+        confirmed_ms: recognition_ms + response_start.elapsed().as_millis() as u64,
+    });
     Ok(MoveOutcome {
         confirmed_fen: Some(confirmed_fen),
         geometry: current.board.geometry,
@@ -863,6 +941,7 @@ fn wait_for_reply(
     let mut failures = 0;
     loop {
         check(cancelled)?;
+        engine.poll_ponder().map_err(PlayError::Engine)?;
         let observation = (|| {
             let current = observe(source, input, request.color, cancelled)?;
             validate_known(known, &current)?;
@@ -928,6 +1007,7 @@ pub fn auto_play(
     cancelled: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<(), PlayError> {
+    let mut prediction: Option<String> = None;
     loop {
         check(cancelled)?;
         if let Some(position) = request.position.as_ref() {
@@ -946,6 +1026,11 @@ pub fn auto_play(
                 {
                     progress(Progress::Terminal);
                     return Ok(());
+                }
+                if let Some(move_hint) = prediction.take() {
+                    engine
+                        .begin_ponder(&position.fen, &move_hint, cancelled)
+                        .map_err(PlayError::Engine)?;
                 }
                 progress(Progress::Status("Waiting for opponent..."));
                 let reply = wait_for_reply(source, input, engine, &request, cancelled)?;
@@ -967,6 +1052,7 @@ pub fn auto_play(
             &mut progress,
         )?;
         let position = outcome.position();
+        prediction = outcome.analysis.ponder_move.clone();
         progress(Progress::Played(outcome));
         let Some(position) = position else {
             progress(Progress::Terminal);

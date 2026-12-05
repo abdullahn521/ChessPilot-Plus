@@ -16,14 +16,20 @@ pub trait Predictor {
 pub struct BoardReader<P> {
     pub predictor: P,
     pub inference_count: usize,
+    region: Option<([usize; 4], usize, usize)>,
 }
 impl<P: Predictor> BoardReader<P> {
     pub fn new(predictor: P) -> Self {
         Self {
             predictor,
             inference_count: 0,
+            region: None,
         }
     }
+    pub fn calibrate(&mut self, region: Option<([usize; 4], usize, usize)>) {
+        self.region = region;
+    }
+
     fn predict(
         &mut self,
         frame: &RgbFrame,
@@ -89,6 +95,16 @@ impl<P: Predictor> BoardReader<P> {
         cancelled: &AtomicBool,
     ) -> Result<Option<Vec<Detection>>, String> {
         self.inference_count = 0;
+        if let Some((rect, width, height)) = self.region {
+            if (width, height) == (frame.width(), frame.height()) {
+                if let Ok(boxes) = self.predict_region(frame, rect, cancelled) {
+                    if valid(&boxes)? {
+                        return Ok(Some(boxes));
+                    }
+                }
+            }
+            self.region = None;
+        }
         let boxes = self.predict(frame, cancelled)?;
         if !refined_search || valid(&boxes)? {
             return Ok((!boxes.is_empty()).then_some(boxes));
