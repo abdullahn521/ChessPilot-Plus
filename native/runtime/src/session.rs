@@ -511,6 +511,9 @@ impl Session {
             "missed_scans":s.recognition.failures(),
             "recognition_status":s.recognition.status,
             "recognition_action":recognition_action(&s),
+            "recognition_preview":s.recognition.observation.as_ref()
+                .filter(|_|s.recognition.outcome == Outcome::Context)
+                .map(|o| crate::recognition::placement(&o.board.fen)),
             "recognition_stage":match (s.capture_ready, s.operation) {
                 (_, Some("initialize_capture" | "initialize")) => "capture_initialising",
                 (false, _) => "capture_unavailable",
@@ -854,7 +857,11 @@ impl Session {
         if mode == ScanMode::ConfirmRestart && !initial {
             return Err("Show the opening position to confirm the new game".into());
         }
-        let proposed_fen = if let ScanMode::ConfirmTurn(chosen_bottom) = mode {
+        let proposed_fen = if let ScanMode::ConfirmTurn {
+            bottom: chosen_bottom,
+            reviewed,
+        } = &mode
+        {
             let player = state
                 .game
                 .color_indicator
@@ -865,7 +872,8 @@ impl Session {
                 .as_ref()
                 .filter(|_| state.recognition.outcome == Outcome::Context)
                 .ok_or("Scan the board before confirming its position")?;
-            if placement(&proposal.board.fen) != placement(&board.fen)
+            if reviewed != placement(&proposal.board.fen)
+                || placement(&proposal.board.fen) != placement(&board.fen)
                 || proposal.source != source
                 || proposal.orientation != *orientation
             {
@@ -874,12 +882,12 @@ impl Session {
                 );
             }
             if bottom
-                .zip(chosen_bottom)
+                .zip(*chosen_bottom)
                 .is_some_and(|(detected, chosen)| detected != chosen)
             {
                 return Err("The selected orientation differs from the detected board".into());
             }
-            bottom = bottom.or(chosen_bottom);
+            bottom = bottom.or(*chosen_bottom);
             let bottom = bottom.ok_or("Choose which side is at the bottom of the board")?;
             let fen = if orientation.is_none() && bottom == Color::Black {
                 chesspilot_core::fen::flip_board(&board.fen)?
@@ -940,7 +948,7 @@ impl Session {
         };
 
         if let Some(fen) = proposed_fen {
-            let untracked = matches!(mode, ScanMode::ConfirmTurn(_)) && !state.history_valid;
+            let untracked = matches!(mode, ScanMode::ConfirmTurn { .. }) && !state.history_valid;
             confirm(
                 state,
                 KnownPosition {
@@ -2051,20 +2059,28 @@ mod tests {
             assert!(!state
                 .recognition
                 .can_start(std::time::Instant::now() + Duration::from_secs(60)));
+            let chosen = ScanMode::ConfirmTurn {
+                bottom: Some(Color::White),
+                reviewed: crate::recognition::placement(&observation.board.fen).into(),
+            };
+            let incorrectly_reviewed = ScanMode::ConfirmTurn {
+                bottom: Some(Color::White),
+                reviewed: crate::recognition::placement(INITIAL).into(),
+            };
+            assert!(session
+                .accept_scan(&mut state, incorrectly_reviewed, observation.clone())
+                .is_err());
+            assert!(state.game.last_fen.is_empty());
             let mut stale = observation.clone();
             stale.board.fen = INITIAL.into();
             assert!(session
-                .accept_scan(&mut state, ScanMode::ConfirmTurn(Some(Color::White)), stale)
+                .accept_scan(&mut state, chosen.clone(), stale)
                 .is_err());
             assert!(state.game.last_fen.is_empty());
             assert!(state.game.geometry.is_none());
             assert!(!state.turn_confirmed);
             session
-                .accept_scan(
-                    &mut state,
-                    ScanMode::ConfirmTurn(Some(Color::White)),
-                    observation,
-                )
+                .accept_scan(&mut state, chosen, observation)
                 .unwrap();
             assert!(!state.rule50_known);
             assert_eq!(
@@ -2102,7 +2118,10 @@ mod tests {
         assert!(session
             .accept_scan(
                 &mut state,
-                ScanMode::ConfirmTurn(Some(Color::Black)),
+                ScanMode::ConfirmTurn {
+                    bottom: Some(Color::Black),
+                    reviewed: crate::recognition::placement(&board.fen).into(),
+                },
                 Observation {
                     board,
                     orientation: Some(Color::Black),

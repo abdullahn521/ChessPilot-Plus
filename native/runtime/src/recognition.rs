@@ -16,20 +16,25 @@ use std::time::{Duration, Instant};
 pub const INITIAL: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 pub const MAX_SCAN_FAILURES: u8 = 6;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ScanMode {
     Auto,
     Manual,
     Calibrate,
-    ConfirmTurn(Option<Color>),
+    ConfirmTurn {
+        bottom: Option<Color>,
+        reviewed: String,
+    },
     ConfirmRestart,
 }
 
 impl ScanMode {
-    pub fn operation(self) -> &'static str {
+    pub fn operation(&self) -> &'static str {
         match self {
             Self::Auto => "recognition_auto",
-            Self::Manual | Self::Calibrate | Self::ConfirmTurn(_) | Self::ConfirmRestart => "scan",
+            Self::Manual | Self::Calibrate | Self::ConfirmTurn { .. } | Self::ConfirmRestart => {
+                "scan"
+            }
         }
     }
 }

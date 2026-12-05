@@ -221,4 +221,81 @@ void main() {
       second.dispose();
     },
   );
+
+  testWidgets('a detected practice position requires review and orientation', (
+    tester,
+  ) async {
+    const placement = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR';
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final confirmations = <Object?>[];
+    final platform = {'touch': true, 'capture': true, 'error': null};
+    final snapshot = <String, dynamic>{
+      'generation': 9,
+      'depth': 15,
+      'delay': 0.4,
+      'mode': 'drag',
+      'kingside': false,
+      'queenside': false,
+      'capture_ready': true,
+      'engine_ready': true,
+      'color': 'w',
+      'recognition_action': 'confirm_context',
+      'recognition_stage': 'confirmation_required',
+      'recognition_preview': placement,
+    };
+    messenger.setMockMethodCallHandler(AndroidPlatform.channel, (call) async {
+      if (call.method == 'confirmTurn') confirmations.add(call.arguments);
+      return switch (call.method) {
+        'connect' => jsonEncode({
+          'session': 1,
+          'state': snapshot,
+          'resources': <String, dynamic>{},
+          'platform': platform,
+        }),
+        'sessionRequest' => jsonEncode({'state': snapshot}),
+        'status' => platform,
+        _ => null,
+      };
+    });
+    final pilot = PilotController(android: AndroidPlatform())
+      ..initialize(initializeEngine: false);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(AndroidPlatform.channel, null);
+    });
+
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pump();
+    await tester.pumpWidget(ChessPilotApp(controller: pilot));
+    await tester.scrollUntilVisible(find.text('Review detected position'), 180);
+    await tester.ensureVisible(find.text('Review detected position'));
+    await tester.tap(find.text('Review detected position'));
+    await tester.pumpAndSettle();
+    final submit = find.widgetWithText(FilledButton, 'Confirm position');
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(confirmations, isEmpty);
+    expect(find.text('♚'), findsOneWidget);
+
+    final verified = find.text('Every square matches and White is to move');
+    await tester.ensureVisible(verified);
+    await tester.tap(verified);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    final orientation = find.byType(DropdownButton<String>);
+    await tester.ensureVisible(orientation);
+    await tester.tap(orientation);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('White at bottom').last);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(confirmations, [
+      {'bottom': 'w', 'reviewed_placement': placement},
+    ]);
+    await tester.pumpWidget(const SizedBox());
+    await pilot.close();
+    pilot.dispose();
+  });
 }

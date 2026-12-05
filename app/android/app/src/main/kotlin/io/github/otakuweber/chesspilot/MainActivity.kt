@@ -127,6 +127,7 @@ class MainActivity : FlutterActivity() {
                         }
                         val values = JSONObject()
                         call.argument<String>("bottom")?.let { values.put("bottom", it) }
+                        call.argument<String>("reviewed_placement")?.let { values.put("reviewed_placement", it) }
                         touch.requestBoardScan(command, values)
                         moveTaskToBack(true)
                         result.success(null)

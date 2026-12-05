@@ -152,7 +152,14 @@ pub fn request(value: Value) -> Result<Value, String> {
                     chesspilot_core::Color::parse(color)
                 })
                 .transpose()?;
-            session.scan_board(crate::recognition::ScanMode::ConfirmTurn(bottom))?;
+            let reviewed = value["reviewed_placement"]
+                .as_str()
+                .filter(|placement| placement.len() <= 71)
+                .ok_or("Review the detected board before confirming")?;
+            session.scan_board(crate::recognition::ScanMode::ConfirmTurn {
+                bottom,
+                reviewed: reviewed.to_owned(),
+            })?;
         }
         "confirm_restart" => session.scan_board(crate::recognition::ScanMode::ConfirmRestart)?,
         "dismiss_restart" => session.dismiss_restart()?,

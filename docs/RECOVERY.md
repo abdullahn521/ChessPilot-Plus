@@ -143,3 +143,9 @@
 - Watch release-source ARM64 run 47581717408 and visual run 47581717393. Review the follow-up visual run against the unchanged production sources when available. Galaxy S24+ acceptance, normal MediaProjection instrumentation and a representative held-out model qualification remain open. Follow the device checklist in `docs/releases/plynova-2.0.3.md`. Preserve previous APKs, keep Bullet Turbo suspended, and investigate any new private diagnostic by identifying its version and commit first.
 
 - Independent exact-source ARM64 CI run 47581717408 passed. A new labelled offline probe produced five exact placements out of six visible boards and rejected all three negative cases. The misread violet Unicode-piece midgame establishes a remaining model issue. Publish only a device-test candidate and require a board review before relying on an untracked midgame. No confidence threshold was lowered.
+
+### Explicit midgame board review
+
+- The labelled model probe found a board whose placement was wrong on six squares. A legal-looking stable position is insufficient evidence by itself.
+- 2.0.4, code 6, adds a square-by-square preview for untracked practice positions in `plynova_mobile.dart`. `PhoneOverlay.kt` opens PlyNova only from the explicit recovery control. Rust exposes the observation separately and requires the same reviewed placement plus a fresh matching observation through `ffi.rs` and `Session::accept_scan`. The native chevron continues to toggle only its own panel.
+- Preserve the signed 2.0.3 candidate while building 2.0.4. The first Flutter test run exposed missing baseline fields in the test snapshot and the fixture was corrected. Next verify the review acknowledgement test, package and sign the exact 2.0.4 revision, and check the current hosted CI. Galaxy S24+ acceptance and production capture instrumentation remain open.

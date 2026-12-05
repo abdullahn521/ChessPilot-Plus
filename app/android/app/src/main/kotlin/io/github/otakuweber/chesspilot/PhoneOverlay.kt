@@ -1,6 +1,7 @@
 package io.github.otakuweber.chesspilot
 
 import android.content.Context
+import android.content.Intent
 import android.os.IBinder
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -28,7 +29,6 @@ import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.Toast
 import android.widget.TextView
 import org.json.JSONObject
@@ -441,7 +441,9 @@ internal class PhoneOverlay(
             when (recoveryAction()) {
                 "capture" -> Toast.makeText(service, "Reconnect screen sharing in PlyNova", Toast.LENGTH_SHORT).show()
                 "select_side" -> switchSide()
-                "confirm_context" -> reset?.let(::showPositionConfirmation)
+                "confirm_context" -> service.startActivity(
+                    Intent(service, MainActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 "confirm_restart" -> command("confirm_restart")
                 "scan" -> command("scan_board")
                 else -> command("new_game")
@@ -504,26 +506,6 @@ internal class PhoneOverlay(
     private fun recoveryAction() = state.optString("recognition_action",
         if (state.optBoolean("turn_confirmed")) "reset" else "scan")
 
-    private fun showPositionConfirmation(anchor: View) {
-        val player = if (state.optString("color") == "w") "White" else "Black"
-        PopupMenu(service, anchor).apply {
-            menu.add(0, 1, 0, "White at bottom · $player to move")
-            menu.add(0, 2, 1, "Black at bottom · $player to move")
-            menu.add(0, 3, 2, "Scan current position again")
-            setOnMenuItemClickListener { item ->
-                val generation = state.optLong("generation", -1)
-                anchor.post {
-                    if (!closed && state.optLong("generation", -1) == generation) {
-                        if (item.itemId == 3) command("scan_board")
-                        else command("confirm_turn", JSONObject().put("bottom", if (item.itemId == 1) "w" else "b"))
-                    }
-                }
-                true
-            }
-            show()
-        }
-    }
-
     private fun label() = Button(service).apply {
         isAllCaps = false
         includeFontPadding = false
@@ -579,7 +561,7 @@ internal class PhoneOverlay(
             snapshot.optJSONObject("search_identity")?.optBoolean("live") == true -> "Thinking"
             snapshot.optString("operation") in setOf("scan", "recognition_auto") -> "Scanning"
             snapshot.optString("status").startsWith("Waiting") && busy -> "Waiting for opponent"
-            recoveryAction() == "confirm_context" -> "Board detected · Confirm turn"
+            recoveryAction() == "confirm_context" -> "Board detected · Review"
             recoveryAction() == "reset_context" -> "Position changed · Reset"
             recoveryAction() == "select_side" -> "Board detected · Choose side"
             recoveryAction() == "capture" -> "Sharing unavailable"
@@ -615,7 +597,7 @@ internal class PhoneOverlay(
             }
             contentDescription = when (action) {
                 "confirm_restart" -> "Confirm new game. Hold to dismiss"
-                "confirm_context" -> "Confirm board orientation and turn"
+                "confirm_context" -> "Review detected position in PlyNova"
                 "reset_context" -> "Reset game to recognise a different position"
                 "capture" -> "Reconnect screen sharing in PlyNova"
                 "select_side" -> "Choose playing side"
