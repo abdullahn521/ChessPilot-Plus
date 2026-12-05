@@ -128,7 +128,16 @@ pub fn request(value: Value) -> Result<Value, String> {
         "scan_board" => session.scan_board(crate::recognition::ScanMode::Manual)?,
         "auto_scan" => session.scan_board(crate::recognition::ScanMode::Auto)?,
         "calibrate_board" => session.scan_board(crate::recognition::ScanMode::Calibrate)?,
-        "confirm_turn" => session.scan_board(crate::recognition::ScanMode::ConfirmTurn)?,
+        "confirm_turn" => {
+            let bottom = value
+                .get("bottom")
+                .map(|field| {
+                    let color = field.as_str().ok_or("Expected board orientation w or b")?;
+                    chesspilot_core::Color::parse(color)
+                })
+                .transpose()?;
+            session.scan_board(crate::recognition::ScanMode::ConfirmTurn(bottom))?;
+        }
         "confirm_restart" => session.scan_board(crate::recognition::ScanMode::ConfirmRestart)?,
         "dismiss_restart" => session.dismiss_restart()?,
         "clear_calibration" => session.clear_calibration()?,

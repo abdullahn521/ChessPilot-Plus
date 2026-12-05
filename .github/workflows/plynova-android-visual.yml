@@ -4,10 +4,10 @@ on:
   push:
     branches: [plynova-v2-overlay-fix]
     paths:
-      - 'app/android/app/src/androidTest/**'
-      - 'app/android/app/src/main/kotlin/**'
-      - 'app/lib/**'
-      - 'tool/test_android_visual.sh'
+      - 'app/**'
+      - 'native/**'
+      - 'assets/**'
+      - 'tool/**'
       - '.github/workflows/plynova-android-visual.yml'
   workflow_dispatch:
 
@@ -57,5 +57,5 @@ jobs:
         if: always()
         with:
           name: plynova-android-emulator-screenshots
-          path: plynova-evidence/*.png
+          path: plynova-evidence/
           if-no-files-found: warn

@@ -28,6 +28,8 @@ import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.Toast
 import android.widget.TextView
 import org.json.JSONObject
 import kotlin.math.abs
@@ -436,9 +438,12 @@ internal class PhoneOverlay(
             setOnClickListener { switchSide() }
         }
         reset = icon(R.drawable.pn_reset, "Reset game") {
-            when {
-                state.optBoolean("new_game_hint") -> command("confirm_restart")
-                needsRecovery() -> command("scan_board")
+            when (recoveryAction()) {
+                "capture" -> Toast.makeText(service, "Reconnect screen sharing in PlyNova", Toast.LENGTH_SHORT).show()
+                "select_side" -> switchSide()
+                "confirm_context" -> reset?.let(::showPositionConfirmation)
+                "confirm_restart" -> command("confirm_restart")
+                "scan" -> command("scan_board")
                 else -> command("new_game")
             }
             reset?.let { button ->
@@ -496,8 +501,28 @@ internal class PhoneOverlay(
     private fun operationActive() = state.optBoolean("auto_mode") ||
         state.optString("status") == "Stopping..." || state.optString("operation") in setOf("play", "auto", "scan")
 
-    private fun needsRecovery() = !state.optBoolean("turn_confirmed") ||
-        state.optInt("missed_scans") > 0 || state.optBoolean("recognition_paused")
+    private fun recoveryAction() = state.optString("recognition_action",
+        if (state.optBoolean("turn_confirmed")) "reset" else "scan")
+
+    private fun showPositionConfirmation(anchor: View) {
+        val player = if (state.optString("color") == "w") "White" else "Black"
+        PopupMenu(service, anchor).apply {
+            menu.add(0, 1, 0, "White at bottom · $player to move")
+            menu.add(0, 2, 1, "Black at bottom · $player to move")
+            menu.add(0, 3, 2, "Scan current position again")
+            setOnMenuItemClickListener { item ->
+                val generation = state.optLong("generation", -1)
+                anchor.post {
+                    if (!closed && state.optLong("generation", -1) == generation) {
+                        if (item.itemId == 3) command("scan_board")
+                        else command("confirm_turn", JSONObject().put("bottom", if (item.itemId == 1) "w" else "b"))
+                    }
+                }
+                true
+            }
+            show()
+        }
+    }
 
     private fun label() = Button(service).apply {
         isAllCaps = false
@@ -554,8 +579,12 @@ internal class PhoneOverlay(
             snapshot.optJSONObject("search_identity")?.optBoolean("live") == true -> "Thinking"
             snapshot.optString("operation") in setOf("scan", "recognition_auto") -> "Scanning"
             snapshot.optString("status").startsWith("Waiting") && busy -> "Waiting for opponent"
-            snapshot.optInt("missed_scans") > 0 -> "Board unconfirmed · Rescan"
-            needsRecovery() -> "Rescan"
+            recoveryAction() == "confirm_context" -> "Board detected · Confirm turn"
+            recoveryAction() == "reset_context" -> "Position changed · Reset"
+            recoveryAction() == "select_side" -> "Board detected · Choose side"
+            recoveryAction() == "capture" -> "Sharing unavailable"
+            recoveryAction() == "scan" && snapshot.optBoolean("recognition_paused") -> "Scans paused · Scan"
+            recoveryAction() == "scan" -> "Board unconfirmed · Scan"
             else -> statusText(current)
         }
         strip?.let { label ->
@@ -577,11 +606,20 @@ internal class PhoneOverlay(
         side?.isEnabled = !busy
         reset?.apply {
             isEnabled = !busy
-            val recovery = needsRecovery() || snapshot.optBoolean("new_game_hint")
-            setImageResource(if (recovery) R.drawable.pn_rescan else R.drawable.pn_reset)
-            contentDescription = when {
-                snapshot.optBoolean("new_game_hint") -> "Confirm new game. Hold to dismiss"
-                recovery -> "Rescan board. Hold to reset game"
+            val action = recoveryAction()
+            val recovery = action !in setOf("reset", "reset_context")
+            val glyph = if (recovery) R.drawable.pn_rescan else R.drawable.pn_reset
+            if (tag != glyph) {
+                setImageResource(glyph)
+                tag = glyph
+            }
+            contentDescription = when (action) {
+                "confirm_restart" -> "Confirm new game. Hold to dismiss"
+                "confirm_context" -> "Confirm board orientation and turn"
+                "reset_context" -> "Reset game to recognise a different position"
+                "capture" -> "Reconnect screen sharing in PlyNova"
+                "select_side" -> "Choose playing side"
+                "scan" -> "Scan board. Hold to reset game"
                 else -> "Reset game"
             }
             tooltipTextCompat(contentDescription.toString())

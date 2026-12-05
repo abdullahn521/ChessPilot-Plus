@@ -26,4 +26,5 @@ libc = "=0.2.190"
 x11rb = { version = "=0.13.2", features = ["randr", "xtest"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+libc = "=0.2.190"
 jni = { version = "=0.21.1", default-features = false }

@@ -87,7 +87,6 @@ class PilotController extends ChangeNotifier {
       if (next['capture'] == true &&
           next['touch'] == true &&
           !_captureAttempted &&
-          state?['engine_ready'] == true &&
           state?['capture_ready'] != true &&
           state?['busy'] != true) {
         _captureAttempted = true;
@@ -118,6 +117,17 @@ class PilotController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  void retryCapture() {
+    if (platformState?['capture'] != true ||
+        platformState?['touch'] != true ||
+        state?['busy'] == true ||
+        state?['capture_ready'] == true) {
+      return;
+    }
+    _captureAttempted = true;
+    command('initialize_capture');
   }
 
   void configure(Map<String, dynamic> values) => command('configure', values);
@@ -220,7 +230,10 @@ class PilotController extends ChangeNotifier {
       }
       final next = result['state'] as Map<String, dynamic>;
       final previous = state?['generation'] as int? ?? 0;
-      if ((next['generation'] as int? ?? 0) >= previous) {
+      final previousSerial = state?['snapshot_serial'] as int? ?? 0;
+      final nextSerial = next['snapshot_serial'] as int?;
+      if ((next['generation'] as int? ?? 0) >= previous &&
+          (nextSerial == null || nextSerial > previousSerial)) {
         state = next;
         error = next['error'] as String?;
       }

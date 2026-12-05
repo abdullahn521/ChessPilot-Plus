@@ -22,16 +22,75 @@ pub struct DetectedBoard {
     pub fen: String,
 }
 
+#[derive(Debug, PartialEq)]
+pub enum DetectionIssue {
+    NoBoard,
+    MultipleBoards(usize),
+    InvalidGeometry,
+    InvalidPiece,
+    ConflictingSquares(usize),
+    KingCount { white: usize, black: usize },
+}
+
+impl DetectionIssue {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoBoard => "board_absent",
+            Self::MultipleBoards(_) => "multiple_boards",
+            Self::InvalidGeometry => "invalid_board_geometry",
+            Self::InvalidPiece => "invalid_piece_detection",
+            Self::ConflictingSquares(_) => "conflicting_squares",
+            Self::KingCount { white, black } if *white > 1 || *black > 1 => "duplicate_kings",
+            Self::KingCount { .. } => "missing_king",
+        }
+    }
+}
+
+impl std::fmt::Display for DetectionIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoBoard => write!(f, "No board candidate found"),
+            Self::MultipleBoards(count) => write!(f, "Multiple board candidates ({count})"),
+            Self::InvalidGeometry => write!(f, "Board geometry is uncertain"),
+            Self::InvalidPiece => write!(f, "Invalid piece detection"),
+            Self::ConflictingSquares(count) => write!(f, "Pieces are uncertain on {count} squares"),
+            Self::KingCount { white, black } => {
+                write!(
+                    f,
+                    "King detections are uncertain (white={white}, black={black})"
+                )
+            }
+        }
+    }
+}
+
 pub fn get_fen_from_position(
     color: Color,
     boxes: &[Detection],
 ) -> Result<Option<DetectedBoard>, String> {
-    let Some(board) = boxes.iter().find(|b| b.class_id == CHESSBOARD_CLASS_ID) else {
-        return Ok(None);
-    };
-    let geometry = BoardGeometry::new(board.x, board.y, board.width / 8.0)?;
+    match detect_board(color, boxes) {
+        Ok(board) => Ok(Some(board)),
+        Err(issue @ (DetectionIssue::InvalidGeometry | DetectionIssue::InvalidPiece)) => {
+            Err(issue.to_string())
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+pub fn detect_board(color: Color, boxes: &[Detection]) -> Result<DetectedBoard, DetectionIssue> {
+    let mut candidates = boxes.iter().filter(|b| b.class_id == CHESSBOARD_CLASS_ID);
+    let board = candidates.next().ok_or(DetectionIssue::NoBoard)?;
+    let other = candidates.count();
+    if other > 0 {
+        return Err(DetectionIssue::MultipleBoards(other + 1));
+    }
+    if !board.height.is_finite() || board.height <= 0.0 || !board.confidence.is_finite() {
+        return Err(DetectionIssue::InvalidGeometry);
+    }
+    let geometry = BoardGeometry::new(board.x, board.y, board.width / 8.0)
+        .map_err(|_| DetectionIssue::InvalidGeometry)?;
     let mut grid = [[' '; 8]; 8];
-    let mut confidence = [[0.0; 8]; 8];
+    let mut conflicts = [[false; 8]; 8];
     for b in boxes.iter().filter(|b| b.class_id != CHESSBOARD_CLASS_ID) {
         if [b.x, b.y, b.width, b.height, b.confidence]
             .iter()
@@ -39,7 +98,7 @@ pub fn get_fen_from_position(
             || b.width < 0.0
             || b.height < 0.0
         {
-            return Err("Invalid detection coordinates".into());
+            return Err(DetectionIssue::InvalidPiece);
         }
         let col = ((b.x + b.width / 2.0 - board.x) / geometry.square_size).floor();
         let row = ((b.y + b.height / 2.0 - board.y) / geometry.square_size).floor();
@@ -47,17 +106,21 @@ pub fn get_fen_from_position(
             continue;
         }
         let (col, row) = (col as usize, row as usize);
-        if b.confidence > confidence[row][col] {
-            grid[row][col] = *CLASS_TO_FEN
-                .get(b.class_id as usize)
-                .ok_or("Unknown piece class")?;
-            confidence[row][col] = b.confidence;
-        }
+        let piece = *CLASS_TO_FEN
+            .get(b.class_id as usize)
+            .ok_or(DetectionIssue::InvalidPiece)?;
+        let cell = &mut grid[row][col];
+        conflicts[row][col] |= *cell != ' ' && *cell != piece;
+        *cell = piece;
     }
-    if grid.iter().flatten().filter(|&&p| p == 'K').count() != 1
-        || grid.iter().flatten().filter(|&&p| p == 'k').count() != 1
-    {
-        return Ok(None);
+    let conflict_count = conflicts.iter().flatten().filter(|&&value| value).count();
+    if conflict_count > 0 {
+        return Err(DetectionIssue::ConflictingSquares(conflict_count));
+    }
+    let white = grid.iter().flatten().filter(|&&p| p == 'K').count();
+    let black = grid.iter().flatten().filter(|&&p| p == 'k').count();
+    if white != 1 || black != 1 {
+        return Err(DetectionIssue::KingCount { white, black });
     }
     let mut rows = Vec::new();
     for row in grid {
@@ -82,9 +145,9 @@ pub fn get_fen_from_position(
     // The caller supplies active color; pixels alone do not establish move history.
     let mut fen = format!("{} {} - - 0 1", rows.join("/"), color.fen());
     if color == Color::Black {
-        fen = flip_board(&fen)?;
+        fen = flip_board(&fen).map_err(|_| DetectionIssue::InvalidPiece)?;
     }
-    Ok(Some(DetectedBoard { geometry, fen }))
+    Ok(DetectedBoard { geometry, fen })
 }
 
 #[cfg(test)]

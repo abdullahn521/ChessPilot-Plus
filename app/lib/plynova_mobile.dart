@@ -735,6 +735,33 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
     }
   }
 
+  Future<void> _confirmPosition() async {
+    final player = state['color'] == 'w' ? 'White' : 'Black';
+    final bottom = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Confirm $player is to move'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text(
+              'For permitted practice positions, choose the side at the bottom. Castling and en passant are unavailable when the earlier moves are unknown.',
+            ),
+          ),
+          for (final side in ['White', 'Black'])
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, side == 'White' ? 'w' : 'b'),
+              child: Text('$side at bottom'),
+            ),
+        ],
+      ),
+    );
+    if (mounted && bottom != null) {
+      await pilot.platformAction('confirmTurn', {'bottom': bottom});
+    }
+  }
+
   List<Widget> _settings() => [
     _panel(
       child: Column(
@@ -768,12 +795,19 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             contentPadding: EdgeInsets.zero,
             title: const Text('Confirm it is my turn'),
             subtitle: const Text(
-              'Confirm the turn when resuming an untracked game. If orientation is unknown, your selected side must be at the bottom.',
+              'Confirm an observed practice position and its orientation.',
             ),
-            onTap: busy || state['color'] == null
+            onTap: busy || state['recognition_action'] != 'confirm_context'
                 ? null
-                : () => pilot.platformAction('confirmTurn'),
+                : _confirmPosition,
           ),
+          if (pilot.platformState?['capture'] == true &&
+              state['capture_ready'] != true)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Retry loading board detector'),
+              onTap: busy ? null : pilot.retryCapture,
+            ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Show board and scan'),
@@ -899,7 +933,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             onTap: () => showAboutDialog(
               context: context,
               applicationName: 'PlyNova',
-              applicationVersion: '2.0.2',
+              applicationVersion: '2.0.3',
               children: const [
                 Text(
                   'Based on ChessPilot. Engine by the Stockfish contributors. Optional analysis from Lichess and Chess Cloud Database.',

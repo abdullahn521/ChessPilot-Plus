@@ -31,7 +31,8 @@ class OverlayInteractionTest {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
         try {
-            label(instrument, "PlyNova Intelligence", timeoutMs = 40_000)
+            label(instrument, "Home", timeoutMs = 40_000)
+            label(instrument, "PlyNova Intelligence", contains = true, timeoutMs = 10_000)
             photograph(instrument, output, "home")
             for (screen in listOf("Engine", "History", "Settings")) {
                 tap(instrument, label(instrument, screen))
@@ -76,6 +77,13 @@ class OverlayInteractionTest {
             tap(instrument, label(instrument, "Close PlyNova Intelligence"))
             label(instrument, "Expand PlyNova Intelligence")
             assertTrue(find(instrument, "Close PlyNova Intelligence", false) == null)
+        } catch (failure: Throwable) {
+            runCatching { photograph(instrument, output, "failure") }
+            val visible = instrument.uiAutomation.windows.mapNotNull { it.root }.joinToString("\n") {
+                "${it.packageName}: ${it.className}"
+            }
+            File(output, "failure.txt").writeText("${failure.stackTraceToString()}\n$visible")
+            throw failure
         } finally {
             instrument.runOnMainSync {
                 overlay?.close()
@@ -100,7 +108,7 @@ class OverlayInteractionTest {
         fun visit(node: AccessibilityNodeInfo): Rect? {
             val labels = listOfNotNull(node.text, node.contentDescription)
             val matches = labels.any { label ->
-                if (contains) label.contains(value) else label.lineSequence().firstOrNull() == value
+                if (contains) label.contains(value) else label.lineSequence().any { it.trim() == value }
             }
             if (node.isVisibleToUser && matches) {
                 val bounds = Rect().apply(node::getBoundsInScreen)

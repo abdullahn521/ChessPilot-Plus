@@ -20,6 +20,39 @@ pub const BACKUP_COUNT: usize = 5;
 const MAX_RECORD: usize = 16 * 1024;
 const MAX_TAIL: usize = 32 * 1024;
 
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+fn flock_log_file(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // The open file description retains ownership until the last descriptor is closed.
+    let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "android")]
+fn lock_log_file(file: &File) -> io::Result<()> {
+    flock_log_file(file)
+}
+
+#[cfg(not(target_os = "android"))]
+fn lock_log_file(file: &File) -> io::Result<()> {
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+        std::fs::TryLockError::Error(error) => error,
+    })
+}
+
+fn describe_file_error(error: &io::Error) -> String {
+    format!(
+        "{error} [kind={:?}, errno={:?}]",
+        error.kind(),
+        error.raw_os_error()
+    )
+}
+
 pub struct RotatingLog {
     directory: PathBuf,
     file: Option<File>,
@@ -44,11 +77,7 @@ impl RotatingLog {
             .write(true)
             .truncate(false)
             .open(directory.join(".chesspilot-native.lock"))?;
-        lock.try_lock().map_err(|e| {
-            io::Error::other(format!(
-                "Another logger owns this directory, or locking failed: {e}"
-            ))
-        })?;
+        lock_log_file(&lock)?;
         let mut log = Self {
             directory,
             file: None,
@@ -249,7 +278,7 @@ pub fn configure(directory: Option<&Path>) -> io::Result<PathBuf> {
         }
     }
     let Some(mut writer) = writer else {
-        state.error = Some(last.to_string());
+        state.error = Some(describe_file_error(&last));
         return Err(last);
     };
     let path = writer.directory.clone();
@@ -271,11 +300,10 @@ pub fn configure(directory: Option<&Path>) -> io::Result<PathBuf> {
                             let _ = write!(io::stderr(), "{color}{line}\x1b[0m");
                         }
                         if let Err(e) = writer.append(&line) {
-                            LOGGER
-                                .status
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .error = Some(e.to_string());
+                            let mut status =
+                                LOGGER.status.lock().unwrap_or_else(|e| e.into_inner());
+                            status.error = Some(describe_file_error(&e));
+                            status.dropped = status.dropped.saturating_add(1);
                         }
                     }
                     Event::Flush(done) => {
@@ -284,7 +312,7 @@ pub fn configure(directory: Option<&Path>) -> io::Result<PathBuf> {
                                 .status
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
-                                .error = Some(e.to_string());
+                                .error = Some(describe_file_error(&e));
                         }
                         let _ = done.try_send(());
                     }
@@ -433,7 +461,11 @@ pub fn snapshot(include_tail: bool) -> Value {
             tail.insert_str(0, line);
         }
     }
-    json!({"log_dir":state.directory,"log_path":state.directory.as_ref().map(|p|p.join(LOG_FILENAME)),"write_error":state.error,"dropped_records":state.dropped,"tail":tail,"system":crate::cpu::system_info()})
+    json!({"file_logging":match (&state.sender, &state.error) {
+        (None, _) => "memory_only",
+        (Some(_), Some(_)) => "persistent_write_error",
+        (Some(_), None) => "persistent",
+    },"log_dir":state.directory,"log_path":state.directory.as_ref().map(|p|p.join(LOG_FILENAME)),"write_error":state.error,"dropped_records":state.dropped,"tail":tail,"system":crate::cpu::system_info()})
 }
 pub fn open_folder() -> Result<(), String> {
     ensure();
@@ -487,5 +519,25 @@ pub fn open_folder() -> Result<(), String> {
     {
         let _ = path;
         Err("Use Share recent logs on Android".into())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn android_flock_rejects_a_second_open_description_and_releases_on_close() {
+        let path = std::env::temp_dir().join(format!("plynova-log-lock-{}", std::process::id()));
+        let first = File::create_new(&path).unwrap();
+        let second = File::open(&path).unwrap();
+        flock_log_file(&first).unwrap();
+        let error = flock_log_file(&second).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(error.raw_os_error(), Some(libc::EWOULDBLOCK));
+        drop(first);
+        flock_log_file(&second).unwrap();
+        drop(second);
+        fs::remove_file(path).unwrap();
     }
 }

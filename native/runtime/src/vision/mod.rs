@@ -4,7 +4,9 @@ mod preprocess;
 use chesspilot_core::{
     board::BoardGeometry,
     config::BOARD_DETECTION_CONFIDENCE,
-    detection::{get_fen_from_position, Detection, CHESSBOARD_CLASS_ID},
+    detection::{
+        detect_board, get_fen_from_position, Detection, DetectionIssue, CHESSBOARD_CLASS_ID,
+    },
     Color,
 };
 pub use onnx::OnnxPredictor;
@@ -142,7 +144,10 @@ impl<P: Predictor> BoardReader<P> {
             self.region = None;
         }
         let boxes = self.predict(frame, cancelled)?;
-        if !refined_search || valid(&boxes)? {
+        // An arbitrary crop of one of two boards can falsely confirm the wrong game.
+        let full = detect_board(Color::White, &boxes);
+        if !refined_search || full.is_ok() || matches!(full, Err(DetectionIssue::MultipleBoards(_)))
+        {
             return Ok((!boxes.is_empty()).then_some(boxes));
         }
         if let Some(refined) = self.refine_board(frame, &boxes, cancelled)? {
@@ -171,7 +176,8 @@ impl<P: Predictor> BoardReader<P> {
                 }
             }
         }
-        Ok(None)
+        // Preserve the full-frame candidate evidence when refinement cannot resolve it.
+        Ok((!boxes.is_empty()).then_some(boxes))
     }
 }
 

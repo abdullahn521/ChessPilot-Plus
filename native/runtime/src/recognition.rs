@@ -5,7 +5,7 @@ use crate::{
     vision::{BoardReader, Predictor},
 };
 use chesspilot_core::{
-    detection::{get_fen_from_position, DetectedBoard},
+    detection::{detect_board, DetectedBoard, CHESSBOARD_CLASS_ID},
     fen::flip_board,
     Color,
 };
@@ -21,7 +21,7 @@ pub enum ScanMode {
     Auto,
     Manual,
     Calibrate,
-    ConfirmTurn,
+    ConfirmTurn(Option<Color>),
     ConfirmRestart,
 }
 
@@ -29,7 +29,40 @@ impl ScanMode {
     pub fn operation(self) -> &'static str {
         match self {
             Self::Auto => "recognition_auto",
-            Self::Manual | Self::Calibrate | Self::ConfirmTurn | Self::ConfirmRestart => "scan",
+            Self::Manual | Self::Calibrate | Self::ConfirmTurn(_) | Self::ConfirmRestart => "scan",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Observation {
+    pub board: DetectedBoard,
+    pub orientation: Option<Color>,
+    pub source: crate::desktop::CaptureBounds,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Outcome {
+    #[default]
+    Unobserved,
+    Confirmed,
+    Context,
+    Conflict,
+    Restart,
+    Retry,
+    Cancelled,
+}
+
+impl Outcome {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unobserved => "waiting_for_frame",
+            Self::Confirmed => "confirmed",
+            Self::Context => "confirmation_required",
+            Self::Conflict => "position_conflict",
+            Self::Restart => "restart_confirmation_required",
+            Self::Retry => "retryable_failure",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -40,12 +73,18 @@ pub struct ScanState {
     next_attempt: Option<Instant>,
     blocked: bool,
     pub status: Option<String>,
+    pub outcome: Outcome,
+    pub observation: Option<Observation>,
     pub dismissed_opening: bool,
 }
 
 impl ScanState {
     pub fn can_start(&self, now: Instant) -> bool {
         !self.blocked
+            && !matches!(
+                self.outcome,
+                Outcome::Context | Outcome::Conflict | Outcome::Restart
+            )
             && self.failures < MAX_SCAN_FAILURES
             && self.next_attempt.is_none_or(|deadline| now >= deadline)
     }
@@ -57,13 +96,28 @@ impl ScanState {
     pub fn ready(&mut self) {
         self.failures = 0;
         self.next_attempt = Some(Instant::now() + Duration::from_secs(8));
-        self.blocked = false;
         self.status = None;
+        self.outcome = Outcome::Unobserved;
+    }
+
+    pub fn observed(&mut self, outcome: Outcome, observation: Observation, message: &str) {
+        self.ready();
+        self.outcome = outcome;
+        self.observation = Some(observation);
+        self.status = Some(message.into());
+    }
+
+    pub fn resume(&mut self) {
+        self.blocked = false;
     }
 
     pub fn pause(&mut self) {
         self.blocked = true;
         self.status = Some("Scans paused. Rescan to resume.".into());
+    }
+
+    pub fn explicitly_paused(&self) -> bool {
+        self.blocked
     }
 
     pub fn paused(&self) -> bool {
@@ -74,6 +128,12 @@ impl ScanState {
         self.failures = (self.failures + 1).min(MAX_SCAN_FAILURES);
         self.next_attempt = Some(now + Duration::from_secs(3 << (self.failures - 1).min(3)));
         self.status = Some(reason);
+        if !matches!(
+            self.outcome,
+            Outcome::Context | Outcome::Conflict | Outcome::Restart
+        ) {
+            self.outcome = Outcome::Retry;
+        }
     }
 }
 
@@ -93,20 +153,33 @@ pub fn stable_board(
         }
         let frame = capture.capture_fresh(identity, deadline, cancelled)?;
         let raw = detect_frame(frame, reader, true, cancelled)?;
-        let (board, orientation) = orient(&raw, previous)?.ok_or("Board not visible")?;
+        log_candidates(&raw);
+        let (board, orientation) = orient(&raw, previous)?.ok_or("No board candidate found")?;
         capture.validate_board(board.geometry)?;
         if let Some((last, last_orientation, source, timestamp)) = &consensus {
             let last: &DetectedBoard = last;
-            if last.fen != board.fen
-                || *last_orientation != orientation
-                || (last.geometry.x - board.geometry.x).abs() > 6.
-                || (last.geometry.y - board.geometry.y).abs() > 6.
-                || (last.geometry.square_size - board.geometry.square_size).abs() > 1.
-                || *source != raw.source
-                || *timestamp >= raw.captured_at
-                || (identity.is_some() && identity == raw.identity)
-            {
-                return Err("Board is changing. Hold it steady and rescan.".into());
+            let dx = (last.geometry.x - board.geometry.x).abs();
+            let dy = (last.geometry.y - board.geometry.y).abs();
+            let ds = (last.geometry.square_size - board.geometry.square_size).abs();
+            let failure = if identity.is_some() && identity == raw.identity {
+                Some("duplicate_frame_identity")
+            } else if *timestamp >= raw.captured_at {
+                Some("nonincreasing_capture_time")
+            } else if *source != raw.source {
+                Some("capture_bounds_changed")
+            } else if last.fen != board.fen {
+                Some("piece_placement_changed")
+            } else if *last_orientation != orientation {
+                Some("orientation_changed")
+            } else if dx > 6.0 || dy > 6.0 || ds > 1.0 {
+                Some("board_geometry_changed")
+            } else {
+                None
+            };
+            if let Some(reason) = failure {
+                log::info!(target:"recognition", "Consensus rejected reason={reason} dx={dx:.2} dy={dy:.2} ds={ds:.2} previous_source={source:?} current_source={:?} previous_orientation={last_orientation:?} current_orientation={orientation:?} previous_frame={identity:?} current_frame={:?} previous_timestamp={timestamp:?} current_timestamp={:?}",
+                    raw.source, raw.identity, raw.captured_at);
+                return Err(format!("{reason}: waiting for stable board frames"));
             }
         }
         identity = raw.identity;
@@ -116,17 +189,29 @@ pub fn stable_board(
     Ok((board, orientation, source))
 }
 
+pub(crate) fn log_candidates(raw: &RawObservation) {
+    let mut candidates = raw
+        .boxes
+        .iter()
+        .filter(|d| d.class_id == CHESSBOARD_CLASS_ID);
+    let first = candidates.next();
+    log::debug!(target:"recognition", "Observation frame={:?} source={:?} timestamp={:?} inferences={} boards={} detected_pieces={} candidate={:?}",
+        raw.identity, raw.source, raw.captured_at, raw.inference_count,
+        usize::from(first.is_some()) + candidates.count(),
+        raw.boxes.iter().filter(|d| d.class_id != CHESSBOARD_CLASS_ID).count(),
+        first.map(|d|(d.x, d.y, d.width, d.height, d.confidence)));
+}
+
 pub fn placement(fen: &str) -> &str {
     fen.split_ascii_whitespace().next().unwrap_or_default()
 }
 
-pub fn orient(
+fn orient(
     raw: &RawObservation,
     confirmed: Option<&str>,
 ) -> Result<Option<(DetectedBoard, Option<Color>)>, String> {
-    let Some(mut board) = get_fen_from_position(Color::White, &raw.boxes)? else {
-        return Ok(None);
-    };
+    let mut board = detect_board(Color::White, &raw.boxes)
+        .map_err(|issue| format!("{}: {issue}", issue.code()))?;
     let rotated = flip_board(&board.fen)?;
     let trusted = |fen: &str| {
         placement(fen) == placement(INITIAL)

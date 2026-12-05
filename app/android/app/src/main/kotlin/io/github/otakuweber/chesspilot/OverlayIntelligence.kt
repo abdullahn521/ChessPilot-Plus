@@ -84,10 +84,11 @@ internal class OverlayIntelligence(
         }
         val engine = next.field("engine_name") ?: "Engine unavailable"
         identity.setLine(listOfNotNull(engine, profile, phase).joinToString(" · "))
-        val recognition = when {
-            next.optBoolean("new_game_hint") -> "Confirm or dismiss new game"
-            next.optBoolean("recognition_paused") -> "Recognition paused · Rescan"
-            next.optBoolean("turn_confirmed") -> "Board confirmed"
+        val recognition = when (next.field("recognition_stage")) {
+            "capture_unavailable" -> "Screen sharing unavailable"
+            "capture_initialising" -> "Loading board detector"
+            "scanning" -> "Checking fresh board frames"
+            "confirmed" -> "Board position confirmed"
             else -> next.field("recognition_status") ?: "Board unconfirmed"
         }
         val endgame = when (next.optJSONObject("tablebase")?.field("status")) {

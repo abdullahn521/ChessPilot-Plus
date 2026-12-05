@@ -91,6 +91,8 @@ object PilotRuntime {
             state.optBoolean("capture_ready") && state.optBoolean("authorized_game")) {
             runCatching { command(work.name, work.values) }
                 .onFailure { android.util.Log.w("PlyNova", "Queued ${work.name}: ${it.message}") }
+        } else {
+            android.util.Log.i("PlyNova", "Queued ${work.name} superseded by a board, capture, or session change")
         }
         return true
     }
@@ -108,16 +110,19 @@ object PilotRuntime {
                 .put("log_dir",File(context.filesDir,"logs").absolutePath).toString()))
             loggingError = if (logging.optBoolean("ok")) null else logging.optString("error")
             val directory = File(context.filesDir, "native").apply { mkdirs() }
-            installPackagedAsset(File(directory,"nn-1a298aa575a0.nnue"),"1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2") {
-                context.assets.open("networks/nn-1a298aa575a0.nnue")
-            }
+            val stableReady = runCatching {
+                installPackagedAsset(File(directory, "nn-1a298aa575a0.nnue"),
+                    "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2") {
+                    context.assets.open("networks/nn-1a298aa575a0.nnue")
+                }
+            }.onFailure { android.util.Log.w("PlyNova", "Stockfish 19 network unavailable", it) }.isSuccess
             val model = File(directory, "chess_detection.onnx")
             try {
                 val expected = context.assets.open("chess_detection.onnx.sha256").bufferedReader().use { it.readText().trim() }
                 installPackagedAsset(model,expected) { context.assets.open(model.name) }
             } catch (error: Exception) {
                 platformError = "Chess detection model unavailable: ${error.message}"
-                throw IllegalStateException(platformError, error)
+                android.util.Log.w("PlyNova", "Chess detection model unavailable", error)
             }
             val native = context.applicationInfo.nativeLibraryDir
             val system = envelope(JSONObject().put("command", "system"))
@@ -130,18 +135,16 @@ object PilotRuntime {
                     context.assets.open("networks/$network")
                 }
             }.onFailure { android.util.Log.w("PlyNova", "Stockfish development network could not be loaded", it) }.isSuccess
-            val engine = when {
-                developmentReady -> development
-                dotprod && File(native, "libstockfish_dotprod.so").isFile -> "libstockfish_dotprod.so"
-                else -> "libstockfish.so"
-            }
+            val stable = if (dotprod && File(native, "libstockfish_dotprod.so").isFile)
+                "libstockfish_dotprod.so" else "libstockfish.so"
+            val engine = if (developmentReady) development else stable
             val config = File(context.filesDir, "engine_config.txt")
             if (!config.exists()) config.writeText(
                 "# ChessPilot Engine Configuration\nsetoption name Hash value 128\nsetoption name Threads value 2\n"
             )
             initialization = JSONObject()
                 .put("engine_path", "$native/$engine")
-                .put("fallback_engine_path", "$native/libstockfish.so")
+                .put("fallback_engine_path", if (stableReady) "$native/$stable" else null)
                 .put("engine_selection_note", if (!developmentReady) "Development executable or verified network unavailable" else null)
                 .put("engine_working_directory",directory.absolutePath)
                 .put("model_path", model.absolutePath)

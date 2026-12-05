@@ -20,6 +20,13 @@ val selectedTargets = providers.gradleProperty("target-platform")
         checkNotNull(nativePlatforms[platform]) { "Unsupported Android target: $platform" }
     }
 val splitPerAbi = providers.gradleProperty("split-per-abi").orNull.toBoolean()
+val sourceCommit = providers.gradleProperty("plynovaSourceCommit").orElse(
+    providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "rev-parse", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.map { it.trim() }
+).get().takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "unknown"
 val signingFile = rootProject.file("key.properties")
 val releaseKey = Properties().apply {
     if (signingFile.isFile) signingFile.inputStream().use { load(it) }
@@ -45,7 +52,9 @@ android {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
+    buildFeatures { buildConfig = true }
     defaultConfig {
+        buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
         applicationId = "io.github.abdullahn521.chesspilotplus"
         minSdk = flutter.minSdkVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

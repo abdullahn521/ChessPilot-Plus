@@ -25,7 +25,7 @@ pub mod x11_pixels;
 use crate::vision::{BoardReader, Predictor, RgbFrame};
 use chesspilot_core::{
     board::{BoardGeometry, Point},
-    detection::{get_fen_from_position, DetectedBoard, Detection},
+    detection::{detect_board, DetectedBoard, Detection},
     Color,
 };
 use std::{
@@ -155,11 +155,11 @@ pub fn observe(
     cancelled: &AtomicBool,
 ) -> Result<Observation, String> {
     let raw = capture_positions(capture, reader, true, cancelled)?;
-    let board = get_fen_from_position(color, &raw.boxes)?.ok_or(
-        "Chessboard detection failed after refined search; check board size and visibility",
-    )?;
+    crate::recognition::log_candidates(&raw);
+    let board =
+        detect_board(color, &raw.boxes).map_err(|issue| format!("{}: {issue}", issue.code()))?;
     capture.validate_board(board.geometry)?;
-    log::debug!(target:"vision","Observed {} at ({:.2},{:.2}), square {:.2}; {} inferences",board.fen,board.geometry.x,board.geometry.y,board.geometry.square_size,raw.inference_count);
+    log::debug!(target:"vision","Observed board at ({:.2},{:.2}), square {:.2}; {} inferences",board.geometry.x,board.geometry.y,board.geometry.square_size,raw.inference_count);
     Ok(Observation {
         board,
         source: raw.source,

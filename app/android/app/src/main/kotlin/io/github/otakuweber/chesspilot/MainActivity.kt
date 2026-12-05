@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private var consentPending = false
@@ -43,14 +44,37 @@ class MainActivity : FlutterActivity() {
                         val reply=org.json.JSONObject(PlatformBridge.request(org.json.JSONObject().put("command","diagnostics").put("include_tail",true).toString()))
                         check(reply.optBoolean("ok")) {reply.optString("error")}
                         val details=reply.getJSONObject("result")
-                        val fileLogging = when {
-                            !details.isNull("write_error") -> details.optString("write_error")
-                            !details.isNull("log_dir") -> "Active"
-                            else -> "In-memory only"
+                        val state = PilotRuntime.sessionId()?.let {
+                            PilotRuntime.commandFor(it, "status")?.optJSONObject("state")
                         }
+                        val assetHash = runCatching {
+                            assets.open("chess_detection.onnx.sha256").bufferedReader().use { it.readText().trim() }
+                        }.getOrNull()
+                        val executable = state?.optString("engine_executable")?.substringAfterLast('/')
+                        val nnue = when {
+                            executable.isNullOrBlank() -> null
+                            executable.startsWith("libstockfish_dev") -> "nn-cffaa7088d7d.nnue"
+                            else -> "nn-1a298aa575a0.nnue"
+                        }
+                        val build = JSONObject()
+                            .put("application_id", BuildConfig.APPLICATION_ID)
+                            .put("version", BuildConfig.VERSION_NAME)
+                            .put("version_code", BuildConfig.VERSION_CODE)
+                            .put("source_commit", BuildConfig.SOURCE_COMMIT)
+                            .put("build_type", BuildConfig.BUILD_TYPE)
+                            .put("device", Build.MODEL)
+                            .put("android_api", Build.VERSION.SDK_INT)
+                            .put("packaged_model_sha256", assetHash)
+                            .put("engine", state?.optString("engine_name"))
+                            .put("engine_variant", state?.optString("engine_variant"))
+                            .put("engine_executable", executable)
+                            .put("packaged_nnue", nnue)
+                            .put("capture_identity", state?.optJSONObject("capture_identity"))
+                        val fileLogging = details.optString("file_logging", "memory_only")
+                        val loggingError = details.optString("write_error", "").takeUnless { details.isNull("write_error") }
                         val folder=java.io.File(cacheDir,"diagnostics").apply{mkdirs()}
                         val file=java.io.File(folder,"chesspilot-diagnostics.txt")
-                        file.writeText("PlyNova diagnostics\n${details.getJSONObject("system").toString(2)}\nFile logging: $fileLogging\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
+                        file.writeText("PlyNova diagnostics\n${build.toString(2)}\n${details.getJSONObject("system").toString(2)}\nFile logging: $fileLogging\nFile logging error: ${loggingError ?: "None reported"}\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
                         val uri=androidx.core.content.FileProvider.getUriForFile(this,"$packageName.diagnostics",file)
                         val send=Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -101,7 +125,9 @@ class MainActivity : FlutterActivity() {
                             "confirmRestart" -> "confirm_restart"
                             else -> "scan_board"
                         }
-                        touch.requestBoardScan(command)
+                        val values = JSONObject()
+                        call.argument<String>("bottom")?.let { values.put("bottom", it) }
+                        touch.requestBoardScan(command, values)
                         moveTaskToBack(true)
                         result.success(null)
                     }

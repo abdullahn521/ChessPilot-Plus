@@ -67,7 +67,7 @@ class PilotTouchService : AccessibilityService() {
         manualScanPending = false
     }
 
-    fun requestBoardScan(command: String) {
+    fun requestBoardScan(command: String, values: JSONObject = JSONObject()) {
         check(!manualScanPending) { "A board scan is already pending" }
         val epoch = PilotRuntime.captureEpoch
         check(epoch != 0L) { "Start sharing a permitted board first" }
@@ -78,7 +78,10 @@ class PilotTouchService : AccessibilityService() {
         val token = delayedScanToken.incrementAndGet()
         manualScanPending = true
         handler.postDelayed({
-            if (token != delayedScanToken.get()) return@postDelayed
+            if (token != delayedScanToken.get()) {
+                android.util.Log.i("PlyNova", "$command superseded before dispatch")
+                return@postDelayed
+            }
             manualScanPending = false
             if (current === this && session == PilotRuntime.sessionId() &&
                 epoch == PilotRuntime.captureEpoch && !PilotRuntime.dashboardVisible &&
@@ -87,12 +90,21 @@ class PilotTouchService : AccessibilityService() {
                 val active = latest?.let { PilotRuntime.BoardIdentity.from(it) }
                 val expected = if (restoreOverlay && active != null) identity.copy(revision = active.revision) else identity
                 if (active != expected) {
+                    android.util.Log.i("PlyNova", "$command superseded: board identity changed")
                     android.widget.Toast.makeText(this, "Board changed. Try the scan again.", android.widget.Toast.LENGTH_SHORT).show()
                     return@postDelayed
                 }
                 lastScan = android.os.SystemClock.uptimeMillis()
-                runCatching { PilotRuntime.action(command) }
-                    .onFailure { android.widget.Toast.makeText(this, it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                runCatching { PilotRuntime.action(command, values) }
+                    .onFailure {
+                        android.util.Log.i("PlyNova", "$command rejected: ${it.message}")
+                        android.widget.Toast.makeText(this, it.message, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+            } else {
+                android.util.Log.i("PlyNova", "$command superseded: session, capture, or overlay unavailable")
+                if (current === this && session == PilotRuntime.sessionId()) {
+                    android.widget.Toast.makeText(this, "The board or screen sharing changed. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }, 550)
     }
