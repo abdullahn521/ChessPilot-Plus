@@ -428,3 +428,30 @@ fn moving_controls_away_still_requires_a_new_observation_before_input() {
     bridge.overlay(epoch, Some([80, 80, 90, 90])).unwrap();
     assert!(capture.validate_board(geometry).is_err());
 }
+
+#[test]
+fn android_source_timestamps_reject_reused_buffers_but_allow_static_pixels() {
+    let bridge = Arc::new(Bridge::default());
+    bridge.input_connected(true);
+    let epoch = bridge.begin(2, 2).unwrap();
+    let image = || RgbFrame::new(2, 2, vec![77; 12]).unwrap();
+    let (mut capture, _) = bridge.open().unwrap();
+    bridge
+        .record_frame(epoch, image(), Duration::ZERO, Some(100))
+        .unwrap();
+    let first = capture.capture().unwrap();
+    assert_eq!(first.source_timestamp, Some(100));
+    for timestamp in [100, 99] {
+        bridge
+            .record_frame(epoch, image(), Duration::ZERO, Some(timestamp))
+            .unwrap();
+        assert_eq!(capture.capture().unwrap().identity, first.identity);
+    }
+    bridge
+        .record_frame(epoch, image(), Duration::ZERO, Some(101))
+        .unwrap();
+    let last = capture.capture().unwrap();
+    assert_eq!(last.source_timestamp, Some(101));
+    assert_ne!(last.identity, first.identity);
+    assert_eq!(first.image.pixels(), last.image.pixels());
+}

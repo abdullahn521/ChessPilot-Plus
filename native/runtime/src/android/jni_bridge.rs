@@ -101,7 +101,8 @@ pub extern "system" fn Java_io_github_otakuweber_chesspilot_PlatformBridge_frame
     height: jint,
     row_stride: jint,
     pixel_stride: jint,
-    age_ms: jlong,
+    age_nanos: jlong,
+    source_timestamp: jlong,
 ) {
     let received = Instant::now();
     let result = (|| {
@@ -110,7 +111,8 @@ pub extern "system" fn Java_io_github_otakuweber_chesspilot_PlatformBridge_frame
             || height <= 0
             || row_stride <= 0
             || pixel_stride <= 0
-            || !(0..=3000).contains(&age_ms)
+            || !(0..=3_000_000_000).contains(&age_nanos)
+            || source_timestamp <= 0
         {
             return Err("Invalid Android frame metadata".to_owned());
         }
@@ -135,10 +137,11 @@ pub extern "system" fn Java_io_github_otakuweber_chesspilot_PlatformBridge_frame
             row_stride as usize,
             pixel_stride as usize,
         )?;
-        bridge().frame(
+        bridge().record_frame(
             epoch as u64,
             image,
-            Duration::from_millis(age_ms as u64) + received.elapsed(),
+            Duration::from_nanos(age_nanos as u64) + received.elapsed(),
+            Some(source_timestamp as u64),
         )
     })();
     if let Err(error) = result {

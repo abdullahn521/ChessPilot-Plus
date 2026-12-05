@@ -48,6 +48,9 @@ class ProjectionService : Service() {
     }
     private var lastFrame = 0L
     private var lastImageTimestamp = Long.MIN_VALUE
+    private var duplicateFrames = 0L
+    private var staleFrames = 0L
+    private var loggedFrameFormat = false
     private val refresh = object : Runnable {
         override fun run() {
             if (closing.get()) return
@@ -187,19 +190,41 @@ class ProjectionService : Service() {
     }
     private fun forwardFrame(image: Image) {
         val now = System.nanoTime()
-        if (image.timestamp <= lastImageTimestamp) return
+        if (image.timestamp <= lastImageTimestamp) {
+            duplicateFrames++
+            if (duplicateFrames == 1L || duplicateFrames % 100 == 0L) {
+                captureNote("duplicate_frame_timestamp count=$duplicateFrames source_ts_ns=${image.timestamp}")
+            }
+            return
+        }
         if (now - lastFrame < 100_000_000) return
-        lastFrame = now
         check(geometryMatches()) { "Display geometry changed" }
         check(image.cropRect.left == 0 && image.cropRect.top == 0 &&
             image.cropRect.width() == dimensions.first && image.cropRect.height() == dimensions.second) {
             "Cropped capture cannot map to display touches"
         }
         val plane = image.planes.single()
-        val age = (now - image.timestamp) / 1_000_000
-        check(age in 0..3000) { "Capture timestamp is stale or incompatible" }
+        val age = now - image.timestamp
+        if (age !in 0..3_000_000_000L) {
+            staleFrames++
+            if (staleFrames == 1L || staleFrames % 100 == 0L) {
+                captureNote("stale_or_incompatible_timestamp count=$staleFrames source_ts_ns=${image.timestamp} age_ns=$age")
+            }
+            return
+        }
+        if (!loggedFrameFormat) {
+            loggedFrameFormat = true
+            captureNote("format=${image.width}x${image.height} density=${resources.displayMetrics.densityDpi} rotation=$rotation crop=${image.cropRect} row_stride=${plane.rowStride} pixel_stride=${plane.pixelStride} source_ts_ns=${image.timestamp}")
+        }
+        lastFrame = now
         lastImageTimestamp = image.timestamp
-        PlatformBridge.frame(epoch, plane.buffer.slice(), image.width, image.height, plane.rowStride, plane.pixelStride, age)
+        PlatformBridge.frame(epoch, plane.buffer.slice(), image.width, image.height, plane.rowStride,
+            plane.pixelStride, age, image.timestamp)
+    }
+
+    private fun captureNote(note: String) {
+        PlatformBridge.request(JSONObject().put("command", "report_capture")
+            .put("message", "epoch=$epoch $note").toString())
     }
     private fun end(reason: String) {
         if (!closing.compareAndSet(false, true)) return

@@ -40,6 +40,17 @@ pub fn request(value: Value) -> Result<Value, String> {
                     .unwrap_or(false),
             ));
         }
+        #[cfg(target_os = "android")]
+        "report_capture" => {
+            let message = value["message"]
+                .as_str()
+                .ok_or("Expected capture diagnostic")?;
+            if message.len() > 512 {
+                return Err("Capture diagnostic exceeded limit".into());
+            }
+            log::info!(target:"capture","{message}");
+            return Ok(json!({"recorded":true}));
+        }
         "report_error" => {
             crate::diagnostics::ensure();
             let message = value

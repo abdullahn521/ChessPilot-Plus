@@ -8,7 +8,7 @@ object PlatformBridge {
     external fun request(json: String): String
     external fun beginCapture(width: Int, height: Int): Long
     external fun frame(epoch: Long, buffer: ByteBuffer, width: Int, height: Int,
-                       rowStride: Int, pixelStride: Int, ageMs: Long)
+                       rowStride: Int, pixelStride: Int, ageNanos: Long, sourceTimestamp: Long)
     external fun invalidate(epoch: Long, reason: String)
     external fun inputConnected(connected: Boolean)
     external fun takeGesture(epoch: Long): String?

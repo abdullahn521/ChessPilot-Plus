@@ -100,6 +100,7 @@ struct Frame {
     image: RgbFrame,
     at: Instant,
     sequence: u64,
+    source_timestamp: Option<u64>,
 }
 struct Action {
     id: u64,
@@ -118,6 +119,7 @@ struct State {
     input: bool,
     frame: Option<Arc<Frame>>,
     frame_sequence: u64,
+    last_source_timestamp: Option<u64>,
     next_action: u64,
     action: Option<Action>,
     cancellations: u64,
@@ -184,6 +186,7 @@ impl Bridge {
             .ok_or("Capture generation exhausted")?;
         s.size = Some((width, height));
         s.frame = None;
+        s.last_source_timestamp = None;
         s.action = None;
         s.error = None;
         s.overlay = [None; 2];
@@ -214,13 +217,30 @@ impl Bridge {
             self.changed.notify_all();
         }
     }
-    pub fn frame(&self, epoch: u64, mut image: RgbFrame, age: Duration) -> Result<(), String> {
+    #[cfg(not(target_os = "android"))]
+    pub fn frame(&self, epoch: u64, image: RgbFrame, age: Duration) -> Result<(), String> {
+        self.record_frame(epoch, image, age, None)
+    }
+
+    pub fn record_frame(
+        &self,
+        epoch: u64,
+        mut image: RgbFrame,
+        age: Duration,
+        source_timestamp: Option<u64>,
+    ) -> Result<(), String> {
         let mut s = self
             .state
             .lock()
             .map_err(|_| "Android bridge unavailable")?;
         if s.epoch != epoch || s.size != Some((image.width(), image.height())) {
             return Err("Android capture generation or dimensions changed".into());
+        }
+        if source_timestamp
+            .zip(s.last_source_timestamp)
+            .is_some_and(|(current, previous)| current <= previous)
+        {
+            return Ok(());
         }
         let at = Instant::now().checked_sub(age).ok_or("Invalid frame age")?;
         if s.frame_not_before.is_some_and(|cutoff| at < cutoff) {
@@ -237,7 +257,9 @@ impl Bridge {
             image,
             at,
             sequence: s.frame_sequence,
+            source_timestamp,
         }));
+        s.last_source_timestamp = source_timestamp;
         s.frame_requested = false;
         self.changed.notify_all();
         Ok(())
@@ -598,6 +620,7 @@ impl AndroidCapture {
                     let mut captured = CapturedFrame::new(image, 0, 0);
                     captured.captured_at = frame.at;
                     captured.identity = Some(identity);
+                    captured.source_timestamp = frame.source_timestamp;
                     return Ok(captured);
                 }
             }

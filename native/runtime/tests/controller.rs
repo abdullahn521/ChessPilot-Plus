@@ -1212,6 +1212,7 @@ fn promotion_menu(color: Color) -> RawObservation {
         captured_at: Instant::now(),
         inference_count: 1,
         identity: None,
+        source_timestamp: None,
     }
 }
 #[test]
@@ -1363,6 +1364,7 @@ fn auto_queen_needs_no_menu_tap_and_never_confirms_an_underpromotion() {
             captured_at: Instant::now(),
             inference_count: 1,
             identity: None,
+            source_timestamp: None,
         }));
         let expected = if wanted == 'q' {
             queen

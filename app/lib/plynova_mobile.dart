@@ -145,12 +145,15 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   Icons.screenshot_monitor_outlined,
                 ),
                 if (capture)
-                  _statusTag(
-                    state['turn_confirmed'] == true
-                        ? '$side · board confirmed'
-                        : 'Board unconfirmed',
-                    Icons.grid_3x3,
-                  ),
+                  _statusTag(switch (state['recognition_stage']) {
+                    'confirmed' => '$side · board confirmed',
+                    'confirmation_required' => 'Board detected · confirm turn',
+                    'position_conflict' => 'Position changed · reset',
+                    'restart_confirmation_required' => 'Possible new game',
+                    'scanning' => 'Checking board frames',
+                    'retry_exhausted' || 'paused' => 'Board scans paused',
+                    _ => 'Board unconfirmed',
+                  }, Icons.grid_3x3),
               ],
             ),
             const SizedBox(height: 9),

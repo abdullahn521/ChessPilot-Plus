@@ -191,4 +191,53 @@ mod tests {
             .unwrap()
             .is_none());
     }
+
+    #[test]
+    fn ambiguous_candidates_and_missing_or_duplicate_kings_are_distinct() {
+        let box_at = |x, y, size, class_id| Detection {
+            x,
+            y,
+            width: size,
+            height: size,
+            confidence: 0.93,
+            class_id,
+        };
+        let board = box_at(0.0, 0.0, 800.0, CHESSBOARD_CLASS_ID);
+        let black = box_at(410.0, 10.0, 80.0, 5);
+        let white = box_at(410.0, 710.0, 80.0, 11);
+        assert_eq!(
+            detect_board(Color::White, &[]),
+            Err(DetectionIssue::NoBoard)
+        );
+        assert_eq!(
+            detect_board(Color::White, &[board, white]),
+            Err(DetectionIssue::KingCount { white: 1, black: 0 })
+        );
+        assert_eq!(
+            detect_board(
+                Color::White,
+                &[board, white, black, box_at(510.0, 10.0, 80.0, 5)]
+            ),
+            Err(DetectionIssue::KingCount { white: 1, black: 2 })
+        );
+        assert_eq!(
+            detect_board(
+                Color::White,
+                &[board, white, black, box_at(410.0, 10.0, 80.0, 4)]
+            ),
+            Err(DetectionIssue::ConflictingSquares(1))
+        );
+        assert_eq!(
+            detect_board(
+                Color::White,
+                &[
+                    board,
+                    white,
+                    black,
+                    box_at(820.0, 0.0, 800.0, CHESSBOARD_CLASS_ID)
+                ]
+            ),
+            Err(DetectionIssue::MultipleBoards(2))
+        );
+    }
 }

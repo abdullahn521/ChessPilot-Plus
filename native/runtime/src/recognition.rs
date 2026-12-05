@@ -195,8 +195,8 @@ pub(crate) fn log_candidates(raw: &RawObservation) {
         .iter()
         .filter(|d| d.class_id == CHESSBOARD_CLASS_ID);
     let first = candidates.next();
-    log::debug!(target:"recognition", "Observation frame={:?} source={:?} timestamp={:?} inferences={} boards={} detected_pieces={} candidate={:?}",
-        raw.identity, raw.source, raw.captured_at, raw.inference_count,
+    log::debug!(target:"recognition", "Observation frame={:?} source={:?} timestamp={:?} source_timestamp_ns={:?} age_ms={} inferences={} boards={} detected_pieces={} candidate={:?}",
+        raw.identity, raw.source, raw.captured_at, raw.source_timestamp, raw.captured_at.elapsed().as_millis(), raw.inference_count,
         usize::from(first.is_some()) + candidates.count(),
         raw.boxes.iter().filter(|d| d.class_id != CHESSBOARD_CLASS_ID).count(),
         first.map(|d|(d.x, d.y, d.width, d.height, d.confidence)));
@@ -325,6 +325,7 @@ mod tests {
             captured_at: std::time::Instant::now(),
             inference_count: 1,
             identity: None,
+            source_timestamp: None,
         }
     }
 
@@ -345,6 +346,84 @@ mod tests {
             orient(&rotated, Some(middle)).unwrap().unwrap().1,
             Some(Color::Black)
         );
+    }
+
+    #[test]
+    fn scan_pipeline_accepts_distinct_identical_pixels_and_rejects_unstable_observations() {
+        use crate::desktop::{CapturedFrame, FrameIdentity};
+        use crate::vision::RgbFrame;
+        use std::collections::VecDeque;
+
+        struct Frames(VecDeque<CapturedFrame>);
+        impl Capture for Frames {
+            fn capture(&mut self) -> Result<CapturedFrame, String> {
+                self.0.pop_front().ok_or_else(|| "No test frame".into())
+            }
+        }
+        struct Detections(VecDeque<Vec<Detection>>);
+        impl Predictor for Detections {
+            fn predict(&mut self, _: &RgbFrame) -> Result<Vec<Detection>, String> {
+                self.0
+                    .pop_front()
+                    .ok_or_else(|| "No test detections".into())
+            }
+        }
+        let now = Instant::now();
+        let frame = |sequence, timestamp_ms| {
+            let image = RgbFrame::new(640, 640, vec![0; 640 * 640 * 3]).unwrap();
+            let mut frame = CapturedFrame::new(image, 0, 0);
+            frame.captured_at = now + Duration::from_millis(timestamp_ms);
+            frame.identity = Some(FrameIdentity {
+                epoch: 1,
+                revision: 0,
+                sequence,
+            });
+            frame.source_timestamp = Some(timestamp_ms * 1_000_000);
+            frame
+        };
+        let scan = |frames: Vec<CapturedFrame>, detections: Vec<Vec<Detection>>| {
+            stable_board(
+                &mut Frames(frames.into()),
+                &mut BoardReader::new(Detections(detections.into())),
+                None,
+                &AtomicBool::new(false),
+                now + Duration::from_secs(3),
+            )
+        };
+        let opening = raw(INITIAL).boxes;
+        let mut jitter = opening.clone();
+        jitter[0].x += 1.5;
+        jitter[0].width += 0.5;
+        let confirmed = scan(
+            vec![frame(1, 1), frame(2, 2), frame(3, 3)],
+            vec![opening.clone(), jitter.clone(), opening.clone()],
+        )
+        .unwrap();
+        assert_eq!(placement(&confirmed.0.fen), placement(INITIAL));
+        for (second, expected) in [
+            (frame(1, 2), "duplicate_frame_identity"),
+            (frame(2, 1), "nonincreasing_capture_time"),
+        ] {
+            let error = scan(
+                vec![frame(1, 1), second],
+                vec![opening.clone(), opening.clone()],
+            )
+            .unwrap_err();
+            assert!(error.starts_with(expected), "{error}");
+        }
+        jitter[0].x += 8.0;
+        let moved = raw("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1").boxes;
+        for (second, expected) in [
+            (jitter, "board_geometry_changed"),
+            (moved, "piece_placement_changed"),
+        ] {
+            let error = scan(
+                vec![frame(1, 1), frame(2, 2)],
+                vec![opening.clone(), second],
+            )
+            .unwrap_err();
+            assert!(error.starts_with(expected), "{error}");
+        }
     }
 
     #[test]

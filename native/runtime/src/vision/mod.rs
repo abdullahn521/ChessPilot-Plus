@@ -146,8 +146,16 @@ impl<P: Predictor> BoardReader<P> {
         let boxes = self.predict(frame, cancelled)?;
         // An arbitrary crop of one of two boards can falsely confirm the wrong game.
         let full = detect_board(Color::White, &boxes);
-        if !refined_search || full.is_ok() || matches!(full, Err(DetectionIssue::MultipleBoards(_)))
-        {
+        let separate_candidates = if matches!(full, Err(DetectionIssue::MultipleBoards(_))) {
+            let mut candidates = boxes.iter().filter(|b| b.class_id == CHESSBOARD_CLASS_ID);
+            let first = candidates.next().expect("Multiple candidates");
+            candidates.any(|b| {
+                (b.x, b.y, b.width, b.height) != (first.x, first.y, first.width, first.height)
+            })
+        } else {
+            false
+        };
+        if !refined_search || full.is_ok() || separate_candidates {
             return Ok((!boxes.is_empty()).then_some(boxes));
         }
         if let Some(refined) = self.refine_board(frame, &boxes, cancelled)? {

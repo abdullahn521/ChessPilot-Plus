@@ -62,6 +62,7 @@ pub struct CapturedFrame {
     pub bounds: CaptureBounds,
     pub captured_at: Instant,
     pub identity: Option<FrameIdentity>,
+    pub source_timestamp: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +84,7 @@ impl CapturedFrame {
             bounds,
             captured_at: Instant::now(),
             identity: None,
+            source_timestamp: None,
         }
     }
 }
@@ -116,6 +118,7 @@ pub struct RawObservation {
     pub captured_at: Instant,
     pub inference_count: usize,
     pub identity: Option<FrameIdentity>,
+    pub source_timestamp: Option<u64>,
 }
 pub fn capture_positions(
     capture: &mut impl Capture,
@@ -146,6 +149,7 @@ pub(crate) fn detect_frame(
         captured_at: frame.captured_at,
         inference_count: reader.inference_count,
         identity: frame.identity,
+        source_timestamp: frame.source_timestamp,
     })
 }
 pub fn observe(
