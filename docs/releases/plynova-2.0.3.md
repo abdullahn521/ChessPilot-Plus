@@ -50,3 +50,22 @@ Keep the installation and your exported PGNs if you encounter a problem.
 Uninstalling can remove private history and settings. A compatible candidate
 built from the rollback source with a higher version code can preserve
 installation continuity. The separate Legacy installation stays untouched.
+
+## Verified package
+
+| Field | Value |
+| --- | --- |
+| File | `PlyNova-2.0.3-android-arm64.apk` |
+| Build source | `6211559378b7e5fe1ecf0c4ac8dbed0c1b45d523` |
+| APK size | 193,599,772 bytes |
+| SHA-256 | `8a54545f233e925b05b2522f9f1c81726e77f94c58455f6ca13ecd8319863b51` |
+| Certificate SHA-256 | `8e4a604c83bbf71f12de4b4fd40aa406ad37cf7fee4d910c4c694f9c332d7b1f` |
+
+The APK signature verifies. Its certificate matches the archived V1, 2.0.1
+and 2.0.2 candidates. The certificate of the installed Samsung copy remains
+unverified until an in-place update is attempted. ZIP integrity, 16 KiB ZIP
+and ELF alignment, the native ARM64 payload, Flutter AOT, both Stockfish families,
+both NNUE hashes, the packaged ONNX model, services, permissions and notices
+passed the local verifier. The private server streamed matching bytes.
+
+Samsung acceptance is open. The candidate is for the checklist above.

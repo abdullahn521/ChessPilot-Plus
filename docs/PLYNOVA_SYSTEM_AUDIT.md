@@ -36,3 +36,15 @@ test, Android file-lock persistence across restarts, and inspection of the
 current hosted Android evidence. Dependency advisories, memory and descriptor
 stress, and full storage and network fault injection still need qualification.
 Bullet Turbo and speed experimentation remain suspended.
+
+## Dependency advisory check
+
+Queried OSV for 89 Cargo registry versions, 30 hosted Dart packages and the
+pinned Android ONNX Runtime and JUnit Maven coordinates. No entries were
+returned for the queried Dart or Maven coordinates. This was a pinned-coordinate
+check and does not cover every transitive Android or native dependency.
+
+| ID | Severity | Evidence and impact | Disposition |
+| --- | --- | --- | --- |
+| DEP01 | P2 | `chess 3.2.0` depends on the deprecated `failure 0.1.8`, whose downcast can be unsound with an overridden private type ID. The audited app source has no such downcasts or overrides. | Retain for the candidate. Qualify a maintained chess-library migration separately. [Type confusion](https://rustsec.org/advisories/RUSTSEC-2019-0036.html) · [Deprecation](https://rustsec.org/advisories/RUSTSEC-2020-0036.html) |
+| DEP02 | P2 | `rand 0.7.3` appears only in the chess build dependency tree. The advisory concerns a custom logger reentering Rand thread-local RNG. The application does not directly call Rand. | No runtime propagation identified. Review during chess-library migration. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0097.html) |

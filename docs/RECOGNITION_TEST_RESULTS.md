@@ -5,18 +5,20 @@
 - Two Linux regressions failed against the reproduced baseline behavior.
   The stable midgame attempted another scan, and rejected turn confirmation
   wrote geometry. Both passed after the recognition patch.
-- Native tests exercise both board orientations, retained position history,
+- The fresh release-source Linux workspace suite passed 145 tests, with
+  12 opt-in cases excluded from that invocation. Native tests exercise both board orientations, retained position history,
   retry exhaustion, cancellation, geometry, stale observations, Android
   bridge lifecycle, padded rows, overlay exclusion and failure classification.
 - The actual packaged ONNX model passed the reference inference and refined
   crop test with the pinned Linux ONNX Runtime in 14.52 seconds.
   These scenes reuse one source image. They do not qualify unseen themes,
   production capture or a held-out dataset.
-- Three opt-in Stockfish 19 Linux session tests passed, covering fallback,
-  cancellation and the existing thread-sweep lifecycle. These are reliability
+- Six opt-in Linux session tests passed, three each with Stockfish 19 and
+  development 96b1f64e. They cover fallback, cancellation and the existing
+  thread-sweep lifecycle. These are reliability
   tests without new speed or strength claims.
-- Flutter static analysis passed and 14 Flutter tests passed, with one
-  requiring a separate environment setting.
+- Flutter static analysis and all 15 tests passed on the release source
+  after enabling the existing real-engine integration test.
 - Hosted visual run 47551341358 failed at the Home selector and produced no
   screenshots. The consolidated candidate needs its own hosted visual result.
 - Hosted ARM64 run 47581052000 reproduced the existing 64-inference regression
@@ -28,3 +30,40 @@
 Full representative model accuracy, real Android MediaProjection integration,
 visual acceptance and Galaxy S24+ acceptance remain distinct gates. Linux
 bridge tests cannot verify static display refresh on an actual Samsung device.
+
+## Android candidate evidence
+
+- All six Android release JVM tests passed on the APK source revision.
+- The package and checksum are recorded in the [release notes](releases/plynova-2.0.3.md#verified-package).
+- The exact source revisions are recorded in the workflow results.
+  [ARM64](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47581717408)
+  · [Visual](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47581717393)
+- Retrieved the earlier 47581052065 artifact and reviewed its screenshot.
+  It shows a Pixel Launcher ANR after the test could not locate Home.
+  The in-test screenshots were lost when Gradle removed the tested package.
+  The follow-up saves instrumentation evidence via the emulator shell so it
+  survives package removal. The diagnostic image does not establish how
+  PlyNova rendered or whether the chevron worked.
+
+## Additional labelled model probe
+
+Ran the packaged ONNX model on nine generated offline scenes using the
+[reproducible Linux probe](../tool/recognition_probe/README.md). It includes
+opening, midgame and endgame positions, portrait and landscape, up to QHD+
+capture resolution, two piece renderers, both board directions and three
+negative cases. This measures the detector before session confirmation.
+
+- Board candidate recall was 6/6 on unobstructed scenes. Exactly 5/6 had the
+  correct full placement. Across those six, 378 of 384 squares were correct.
+- The violet, Black-at-bottom midgame with Unicode pieces was wrong on six
+  squares despite a board candidate. Treat that board style as unqualified.
+- No negative scene returned a usable board. The obstructed king, two-board
+  and blank cases reported missing king, multiple boards and board absent.
+- Across accepted candidates, maximum left and top error were 3 px and 4 px,
+  and maximum size error was 7 px. The six positive cases took 1,055 to
+  1,818 ms on this Linux host. The three negative cases took 1,818 to 5,600 ms
+  before any outer session deadline.
+- The probe does not establish Samsung orientation accuracy, universal theme
+  support, or a zero false-confirm rate. Keep the physical gates open.
+
+The exact-release ARM64 workflow passed. [GitHub Actions run 47581717408](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47581717408)

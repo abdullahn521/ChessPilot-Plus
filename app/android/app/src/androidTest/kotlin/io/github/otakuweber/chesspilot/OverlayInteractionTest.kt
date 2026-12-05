@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
+import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -13,7 +14,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import kotlin.math.roundToInt
 
 class OverlayInteractionTest {
@@ -24,21 +24,20 @@ class OverlayInteractionTest {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         val context = instrument.targetContext
-        val output = File(context.getExternalFilesDir(null), "plynova-evidence").apply { mkdirs() }
         context.getSharedPreferences("phone_controls", 0).edit().clear().commit()
         var overlay: PhoneOverlay? = null
         val activity = instrument.startActivitySync(
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         ) as MainActivity
         try {
-            label(instrument, "Home", timeoutMs = 40_000)
+            label(instrument, "Home", timeoutMs = 90_000)
             label(instrument, "PlyNova Intelligence", contains = true, timeoutMs = 10_000)
-            photograph(instrument, output, "home")
+            photograph(instrument, "home")
             for (screen in listOf("Engine", "History", "Settings")) {
                 tap(instrument, label(instrument, screen))
                 instrument.waitForIdleSync()
                 SystemClock.sleep(300)
-                photograph(instrument, output, screen.lowercase())
+                photograph(instrument, screen.lowercase())
             }
             tap(instrument, label(instrument, "Home"))
             instrument.runOnMainSync {
@@ -61,11 +60,11 @@ class OverlayInteractionTest {
             val target = (48 * context.resources.displayMetrics.density).roundToInt()
             assertTrue("Chevron touch target was $button at density-scaled target $target",
                 button.width() >= target && button.height() >= target)
-            photograph(instrument, output, "overlay-closed")
+            photograph(instrument, "overlay-closed")
             tap(instrument, button)
             label(instrument, "Close PlyNova Intelligence")
             label(instrument, "Eval ", contains = true)
-            photograph(instrument, output, "overlay-expanded")
+            photograph(instrument, "overlay-expanded")
             tap(instrument, label(instrument, "Collapse PlyNova Intelligence"))
             label(instrument, "Expand PlyNova Intelligence")
             assertTrue(find(instrument, "Close PlyNova Intelligence", false) == null)
@@ -73,16 +72,20 @@ class OverlayInteractionTest {
             instrument.runOnMainSync { overlay?.update(JSONObject()) }
             tap(instrument, label(instrument, "Expand PlyNova Intelligence"))
             label(instrument, "Next intelligence page")
-            photograph(instrument, output, "overlay-compact")
+            photograph(instrument, "overlay-compact")
             tap(instrument, label(instrument, "Close PlyNova Intelligence"))
             label(instrument, "Expand PlyNova Intelligence")
             assertTrue(find(instrument, "Close PlyNova Intelligence", false) == null)
         } catch (failure: Throwable) {
-            runCatching { photograph(instrument, output, "failure") }
+            runCatching { photograph(instrument, "failure") }
             val visible = instrument.uiAutomation.windows.mapNotNull { it.root }.joinToString("\n") {
                 "${it.packageName}: ${it.className}"
             }
-            File(output, "failure.txt").writeText("${failure.stackTraceToString()}\n$visible")
+            runCatching {
+                saveEvidence(instrument, "failure.txt") {
+                    it.write("${failure.stackTraceToString()}\n$visible".toByteArray())
+                }
+            }
             throw failure
         } finally {
             instrument.runOnMainSync {
@@ -132,12 +135,24 @@ class OverlayInteractionTest {
         }
     }
 
-    private fun photograph(instrument: Instrumentation, directory: File, name: String) {
+    private fun photograph(instrument: Instrumentation, name: String) {
         instrument.waitForIdleSync()
         val screenshot = requireNotNull(instrument.uiAutomation.takeScreenshot())
-        File(directory, "$name.png").outputStream().use { stream ->
-            assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG, 100, stream))
+        try {
+            saveEvidence(instrument, "$name.png") { stream ->
+                assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG, 100, stream))
+            }
+        } finally {
+            screenshot.recycle()
         }
-        screenshot.recycle()
+    }
+
+    private fun saveEvidence(instrument: Instrumentation, name: String, write: (java.io.OutputStream) -> Unit) {
+        // The tested APK may be uninstalled before Gradle returns. Keep instrumentation evidence
+        // with the emulator shell, outside both installed packages and without storage permissions.
+        require(name.matches(Regex("[a-z-]+\\.(png|txt)")))
+        val pipes = instrument.uiAutomation.executeShellCommandRw("cat > /data/local/tmp/plynova-evidence/$name")
+        ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use(write)
+        ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use { it.readBytes() }
     }
 }
