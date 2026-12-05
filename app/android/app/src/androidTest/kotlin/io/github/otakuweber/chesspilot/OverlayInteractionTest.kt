@@ -27,7 +27,7 @@ class OverlayInteractionTest {
         context.getSharedPreferences("phone_controls", 0).edit().clear().commit()
         var overlay: PhoneOverlay? = null
         val activity = instrument.startActivitySync(
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
         try {
             label(instrument, "Home", timeoutMs = 90_000)
