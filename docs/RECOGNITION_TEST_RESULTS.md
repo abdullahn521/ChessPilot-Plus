@@ -97,3 +97,15 @@ The six Android release JVM tests and signed-package checks passed locally.
 An opt-in Stockfish 19 thread-sweep run timed out while the APK was building.
 Without the concurrent build, the unchanged suite passed 3/3 for Stockfish 19
 and 3/3 for the development engine.
+
+Real UCI engine regressions also passed on both pinned engine families.
+They cover legal special moves, checkmate, pondering, stop and reuse.
+In a separate Linux process test, six complete Stockfish starts and six
+startup cancellations left zero child processes. File descriptors were
+six before and after. RSS was 15,748 KiB before and 15,812 KiB after.
+
+The exact 2.0.4 visual run failed before reaching the app assertions when
+the emulator test could not find Home. No app screenshots from that run
+qualify as evidence. The debug instrumentation with the normal production
+capture path compiled locally. Follow the hosted retries for rendered and
+capture evidence. [Visual on APK source](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47582937028) · [Production capture fixture](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47583904941)
