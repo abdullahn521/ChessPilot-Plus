@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$AndroidSdk,
     [string]$Flutter = 'flutter',
-    [switch]$AllowDevelopmentSigning
+    [switch]$AllowDevelopmentSigning,
+    [switch]$Arm64Only
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -15,21 +16,26 @@ $version = [regex]::Match((Get-Content "$repo/app/pubspec.yaml" -Raw), '(?m)^ver
 if (-not $version) { throw 'Invalid pubspec release version' }
 $output = Join-Path $repo "dist/$version/android"
 New-Item -ItemType Directory -Force -Path $output | Out-Null
-& rustup target add armv7-linux-androideabi aarch64-linux-android x86_64-linux-android
+[string[]]$rustTargets = if ($Arm64Only) { 'aarch64-linux-android' } else { 'armv7-linux-androideabi','aarch64-linux-android','x86_64-linux-android' }
+[string[]]$abis = if ($Arm64Only) { 'arm64-v8a' } else { 'armeabi-v7a','arm64-v8a','x86_64' }
+& rustup target add @rustTargets
 if ($LASTEXITCODE -ne 0) { throw 'Android Rust target installation failed' }
-& "$PSScriptRoot/prepare_android.ps1" -AndroidSdk $AndroidSdk
+& "$PSScriptRoot/prepare_android.ps1" -AndroidSdk $AndroidSdk -Abis $abis
 Push-Location "$repo/app"
 try {
     # Separate builds retain the shared versionCode; Flutter's split mode adds ABI offsets.
     $targets = [ordered]@{ armv7 = 'android-arm'; arm64 = 'android-arm64'; x86_64 = 'android-x64' }
+    if ($Arm64Only) { $targets = [ordered]@{ arm64 = 'android-arm64' } }
     foreach ($variant in $targets.Keys) {
         & $Flutter build apk --release --target-platform $targets[$variant]
         if ($LASTEXITCODE -ne 0) { throw "APK build failed: $variant" }
-        Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/ChessPilot-$version-android-$variant.apk" -Force
+        Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/ChessPilot-Plus-$version-android-$variant.apk" -Force
     }
-    & $Flutter build apk --release --no-pub --target-platform 'android-arm,android-arm64,android-x64'
-    if ($LASTEXITCODE -ne 0) { throw 'Universal APK build failed' }
-    Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/ChessPilot-$version-android-universal.apk" -Force
+    if (-not $Arm64Only) {
+        & $Flutter build apk --release --no-pub --target-platform 'android-arm,android-arm64,android-x64'
+        if ($LASTEXITCODE -ne 0) { throw 'Universal APK build failed' }
+        Move-Item -LiteralPath 'build/app/outputs/flutter-apk/app-release.apk' -Destination "$output/ChessPilot-Plus-$version-android-universal.apk" -Force
+    }
 } finally { Pop-Location }
-& "$PSScriptRoot/test_android_packages.ps1" -Directory $output -AndroidSdk $AndroidSdk
-Get-ChildItem -LiteralPath $output -Filter '*.apk'
+& "$PSScriptRoot/test_android_packages.ps1" -Directory $output -AndroidSdk $AndroidSdk -Arm64Only:$Arm64Only
+Get-ChildItem -LiteralPath $output -Filter $(if ($Arm64Only) { '*-arm64.apk' } else { '*.apk' })

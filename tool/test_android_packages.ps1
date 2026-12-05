@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Directory,
-    [Parameter(Mandatory=$true)][string]$AndroidSdk
+    [Parameter(Mandatory=$true)][string]$AndroidSdk,
+    [switch]$Arm64Only
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -15,6 +16,7 @@ $expected = [ordered]@{
     x86_64 = @('x86_64')
     universal = @('armeabi-v7a','arm64-v8a','x86_64')
 }
+if ($Arm64Only) { $expected = [ordered]@{ arm64 = @('arm64-v8a') } }
 $machines = @{ 'armeabi-v7a' = 40; 'arm64-v8a' = 183; 'x86_64' = 62 }
 $modelHash = ((Get-Content "$repo/assets/models/chess_detection.onnx.sha256" -Raw).Trim() -split '\s+')[0]
 $suffix = if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }
@@ -22,7 +24,7 @@ $signer = if ($env:OS -eq 'Windows_NT') { '.bat' } else { '' }
 $tools = Join-Path $AndroidSdk 'build-tools/36.0.0'
 $certificate = $null
 foreach ($variant in $expected.Keys) {
-    $apk = Join-Path $Directory "ChessPilot-$version-android-$variant.apk"
+    $apk = Join-Path $Directory "ChessPilot-Plus-$version-android-$variant.apk"
     & "$tools/apksigner$signer" verify --verbose $apk | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "APK signature validation failed: $variant" }
     $cert = (& "$tools/apksigner$signer" verify --print-certs $apk | Select-String '^Signer #1 certificate SHA-256 digest:').ToString()
@@ -30,9 +32,19 @@ foreach ($variant in $expected.Keys) {
     $certificate = $cert
     & "$tools/zipalign$suffix" -c -P 16 4 $apk
     if ($LASTEXITCODE -ne 0) { throw "APK alignment validation failed: $variant" }
-    $package = (& "$tools/aapt$suffix" dump badging $apk | Select-String '^package:').ToString()
-    if ($package -notmatch "name='io.github.otakuweber.chesspilot'" -or $package -notmatch "versionName='$([regex]::Escape($version))'" -or $package -notmatch "versionCode='$build'") {
+    $badging = (& "$tools/aapt$suffix" dump badging $apk) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or
+        $badging -notmatch "(?m)^package: name='io\.github\.abdullahn521\.chesspilotplus'.*versionCode='$build'.*versionName='$([regex]::Escape($version))'" -or
+        $badging -notmatch "(?m)^application-label:'ChessPilot\+'") {
         throw "APK identity/version mismatch: $variant"
+    }
+    $manifest = (& "$tools/aapt$suffix" dump xmltree $apk AndroidManifest.xml) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read APK manifest: $variant" }
+    foreach ($binding in @('io.github.abdullahn521.chesspilotplus.diagnostics',
+        'io.github.otakuweber.chesspilot.PilotTouchService',
+        'io.github.otakuweber.chesspilot.ProjectionService',
+        'android.permission.BIND_ACCESSIBILITY_SERVICE', 'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION')) {
+        if (!$manifest.Contains('"' + $binding + '"')) { throw "Missing Android declaration: $variant $binding" }
     }
     $permissions = (& "$tools/aapt$suffix" dump permissions $apk) -join "`n"
     foreach ($permission in @('READ_SMS','RECEIVE_SMS','READ_CONTACTS','READ_CALL_LOG','BIND_NOTIFICATION_LISTENER_SERVICE','QUERY_ALL_PACKAGES','REQUEST_INSTALL_PACKAGES')) {
@@ -43,7 +55,9 @@ foreach ($variant in $expected.Keys) {
         $abis = @($zip.Entries | ForEach-Object { if ($_.FullName -match '^lib/([^/]+)/') { $Matches[1] } } | Sort-Object -Unique)
         if (Compare-Object ($expected[$variant] | Sort-Object) $abis) { throw "Unexpected APK ABIs: $variant ($abis)" }
         foreach ($abi in $abis) {
-            foreach ($name in @('libflutter.so','libapp.so','libchesspilot_runtime.so','libonnxruntime.so','libstockfish.so')) {
+            $libraries = @('libflutter.so','libapp.so','libchesspilot_runtime.so','libonnxruntime.so','libstockfish.so')
+            if ($abi -eq 'arm64-v8a') { $libraries += 'libstockfish_dotprod.so' }
+            foreach ($name in $libraries) {
                 $entry = $zip.GetEntry("lib/$abi/$name")
                 if (-not $entry) { throw "Missing $abi/$name in $variant" }
                 $stream = $entry.Open()
@@ -74,5 +88,7 @@ foreach ($variant in $expected.Keys) {
             if (-not $zip.GetEntry("assets/licenses/$notice")) { throw "Missing license notice: $notice" }
         }
     } finally { $zip.Dispose() }
-    Write-Output "Verified $variant APK: version, signature, alignment, native ABIs, model, NNUE and licenses."
+    Write-Output "Verified $variant APK: identity, services, version, signature, alignment, native ABIs, model, NNUE and licenses."
+    Write-Output $cert
+    Get-FileHash -LiteralPath $apk -Algorithm SHA256
 }

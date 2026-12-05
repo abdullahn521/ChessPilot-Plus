@@ -1,0 +1,62 @@
+name: ChessPilot+ Android ARM64
+
+on:
+  push:
+    branches: [chesspilot-plus-v1]
+    paths: ['app/**', 'native/**', 'tool/**', '.github/workflows/chesspilot-plus-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plus-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: 1.92.0
+      CHESSPILOT_LOG_DIR: ${{ runner.temp }}/chesspilot-test-logs
+      CHESSPILOT_LIBRARY_PATH: ${{ github.workspace }}/native/target/debug/deps/libchesspilot_runtime.so
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned Rust and Flutter
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --component rustfmt --target aarch64-linux-android
+          flutter_version="$(jq -r .flutter app/.fvmrc)"
+          git clone --depth 1 --branch "$flutter_version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Install Android build prerequisites
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Test native and verify version
+        run: |
+          dart tool/version.dart --check
+          dart --enable-asserts tool/tests/version_test.dart
+          cargo fmt --manifest-path native/Cargo.toml --all --check
+          cargo test --manifest-path native/Cargo.toml --workspace --locked
+      - name: Test Flutter
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub test/android_platform_test.dart
+      - name: Build and verify ARM64 test candidate
+        shell: pwsh
+        run: ./tool/build_android.ps1 -AndroidSdk $env:ANDROID_HOME -Arm64Only -AllowDevelopmentSigning
+      - name: Test Android
+        working-directory: app/android
+        run: bash ./gradlew :app:testReleaseUnitTest -Ptarget-platform=android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessPilot-Plus-android-arm64-test-candidate
+          path: dist/*/android/ChessPilot-Plus-*-android-arm64.apk
+          if-no-files-found: error
+          compression-level: 0
