@@ -48,8 +48,22 @@ pub fn irreversible(fen: &str) -> bool {
         || pieces.split('/').nth(6) != Some("PPPPPPPP")
 }
 
-pub fn can_reset(terminal: bool, lost_board: bool, previous: &str) -> bool {
-    terminal || (lost_board && irreversible(previous))
+#[derive(PartialEq, Debug)]
+pub enum Restart {
+    Confirm,
+    Suggest,
+    SuggestRestarted,
+}
+
+pub fn restart(terminal: bool, lost_board: bool, previous: &str) -> Restart {
+    if terminal {
+        Restart::Confirm
+    } else if lost_board && irreversible(previous) {
+        // A replay can return to the starting position after a brief obstruction.
+        Restart::SuggestRestarted
+    } else {
+        Restart::Suggest
+    }
 }
 
 #[cfg(test)]
@@ -122,10 +136,10 @@ mod tests {
     #[test]
     fn ambiguous_nonterminal_transitions_require_confirmation() {
         let progressed = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
-        assert!(!can_reset(false, false, progressed));
-        assert!(can_reset(false, true, progressed));
-        assert!(can_reset(true, false, INITIAL));
-        assert!(!can_reset(false, true, INITIAL));
-        assert!(!can_reset(false, true, ""));
+        assert_eq!(restart(false, false, progressed), Restart::Suggest);
+        assert_eq!(restart(false, true, progressed), Restart::SuggestRestarted);
+        assert_eq!(restart(true, false, INITIAL), Restart::Confirm);
+        assert_eq!(restart(false, true, INITIAL), Restart::Suggest);
+        assert_eq!(restart(false, true, ""), Restart::Suggest);
     }
 }

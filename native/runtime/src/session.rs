@@ -704,11 +704,12 @@ impl Session {
                     == recognition::placement(recognition::INITIAL);
             let different = recognition::placement(&previous) != recognition::placement(&board.fen);
             if initial && different && !previous.is_empty() {
-                if recognition::can_reset(
+                let restart = recognition::restart(
                     state.game_result.is_some(),
                     state.missed_scans >= 2,
                     &previous,
-                ) {
+                );
+                if restart == recognition::Restart::Confirm {
                     #[cfg(target_os = "android")]
                     crate::android::bridge().reset_game()?;
                     let color = if state.bottom_convention && !state.manual_color {
@@ -725,7 +726,13 @@ impl Session {
                 } else {
                     state.new_game_hint = true;
                     state.turn_confirmed = false;
-                    state.status = "New game? Confirm to reset.".into();
+                    state.status = match restart {
+                        recognition::Restart::SuggestRestarted => {
+                            "Board restarted? Confirm new game."
+                        }
+                        _ => "New game? Confirm to reset.",
+                    }
+                    .into();
                     return Ok(());
                 }
             }

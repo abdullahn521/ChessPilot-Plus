@@ -52,20 +52,7 @@ class MainActivity : FlutterActivity() {
                     "shareGame" -> {
                         val id = (call.arguments as? Number)?.toLong()
                             ?: throw IllegalArgumentException("Expected saved game ID")
-                        val pgn = PilotRuntime.command("game", org.json.JSONObject().put("id", id)).getString("pgn")
-                        check(pgn.length <= 200_000) { "Saved game is too large to export" }
-                        val folder = java.io.File(cacheDir, "pgn-exports").apply { mkdirs() }
-                        folder.listFiles()?.filter {
-                            it.extension == "pgn" && System.currentTimeMillis() - it.lastModified() > 86_400_000
-                        }?.forEach { it.delete() }
-                        val file = java.io.File(folder, "PlyNova-$id.pgn")
-                        file.writeText(pgn)
-                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.diagnostics", file)
-                        val send = Intent(Intent.ACTION_SEND).setType("application/x-chess-pgn")
-                            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        send.clipData = android.content.ClipData.newRawUri(file.name, uri)
-                        startActivity(Intent.createChooser(send, "Share game as PGN"))
-                        result.success(null)
+                        shareGame(id, result)
                     }
                     "enableTouch" -> {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -121,6 +108,32 @@ class MainActivity : FlutterActivity() {
             } catch (error: Exception) { result.error("android_setup", error.message, null) }
         }
     }
+    private fun shareGame(id: Long, result: MethodChannel.Result) {
+        val context = applicationContext
+        Thread({
+            val prepared = runCatching {
+                val pgn = PilotRuntime.command("game", org.json.JSONObject().put("id", id)).getString("pgn")
+                check(pgn.length <= 200_000) { "Saved game is too large to export" }
+                val folder = java.io.File(context.cacheDir, "pgn-exports").apply { mkdirs() }
+                val cutoff = System.currentTimeMillis() - 86_400_000
+                folder.listFiles()?.filter { it.extension == "pgn" && it.lastModified() < cutoff }
+                    ?.forEach { it.delete() }
+                val file = java.io.File(folder, "PlyNova-$id.pgn")
+                file.writeText(pgn)
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.diagnostics", file)
+                Intent(Intent.ACTION_SEND).setType("application/x-chess-pgn")
+                    .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .apply { clipData = android.content.ClipData.newRawUri(file.name, uri) }
+            }
+            runOnUiThread {
+                prepared.mapCatching {
+                    check(!isFinishing && !isDestroyed) { "Open PlyNova to share a saved game" }
+                    startActivity(Intent.createChooser(it, "Share game as PGN"))
+                }.fold({ result.success(null) }, { result.error("pgn_export", it.message, null) })
+            }
+        }, "PlyNova PGN export").start()
+    }
+
     private fun requestCaptureConsent() {
         try {
             val manager = getSystemService(MediaProjectionManager::class.java)
