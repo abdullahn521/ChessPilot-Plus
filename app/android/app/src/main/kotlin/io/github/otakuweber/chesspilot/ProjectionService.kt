@@ -34,7 +34,7 @@ class ProjectionService : Service() {
         private const val NOTIFICATION = 1
     }
     private val main = Handler(Looper.getMainLooper())
-    private val worker = HandlerThread("ChessPilot capture")
+    private val worker = HandlerThread("PlyNova capture")
     private lateinit var frames: Handler
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -124,7 +124,7 @@ class ProjectionService : Service() {
         return START_NOT_STICKY
     }
     private fun start(intent: Intent) {
-        check(PilotTouchService.current != null) { "Enable ChessPilot touch control first" }
+        check(PilotTouchService.current != null) { "Enable PlyNova touch control first" }
         val token = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("token", Intent::class.java)
             else @Suppress("DEPRECATION") (intent.getParcelableExtra("token") as? Intent)
         checkNotNull(token) { "Screen-sharing consent is missing" }
@@ -133,6 +133,7 @@ class ProjectionService : Service() {
         rotation = checkNotNull(displays.getDisplay(Display.DEFAULT_DISPLAY)).rotation
         epoch = PlatformBridge.beginCapture(dimensions.first, dimensions.second)
         PilotRuntime.captureEpoch = epoch
+        PilotRuntime.command("authorize_game")
         PilotRuntime.platformError = null
         projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, token)
         val sharing = checkNotNull(projection)

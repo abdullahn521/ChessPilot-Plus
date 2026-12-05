@@ -38,11 +38,11 @@ class MainActivity : FlutterActivity() {
                         val details=reply.getJSONObject("result")
                         val folder=java.io.File(cacheDir,"diagnostics").apply{mkdirs()}
                         val file=java.io.File(folder,"chesspilot-diagnostics.txt")
-                        file.writeText("ChessPilot diagnostics\n${details.getJSONObject("system").toString(2)}\nFile logging: ${details.optString("write_error")}\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
+                        file.writeText("PlyNova diagnostics\n${details.getJSONObject("system").toString(2)}\nFile logging: ${details.optString("write_error")}\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
                         val uri=androidx.core.content.FileProvider.getUriForFile(this,"$packageName.diagnostics",file)
                         val send=Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        send.clipData=android.content.ClipData.newRawUri("ChessPilot recent logs",uri)
+                        send.clipData=android.content.ClipData.newRawUri("PlyNova recent logs",uri)
                         startActivity(Intent.createChooser(send,"Share recent ChessPilot logs"))
                         result.success(null)
                     }
@@ -56,12 +56,19 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "startCapture" -> {
-                        check(PilotTouchService.current != null) { "Enable ChessPilot touch control in Accessibility first" }
+                        check(PilotTouchService.current != null) { "Enable PlyNova touch control in Accessibility first" }
                         check(!consentPending && PilotRuntime.captureEpoch == 0L) { "Capture is already starting or active" }
-                        consentPending = true
-                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 902)
-                        } else requestCaptureConsent()
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("Share a permitted chess game")
+                            .setMessage("Use PlyNova with a local opponent, in a controlled test, or in a game that explicitly permits engine assistance.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("This game permits assistance") { _, _ ->
+                                consentPending = true
+                                if (Build.VERSION.SDK_INT >= 33 &&
+                                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 902)
+                                } else requestCaptureConsent()
+                            }.show()
                         result.success(null)
                     }
                     "showControls" -> {

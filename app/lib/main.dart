@@ -5,6 +5,8 @@ import 'pilot_controller.dart';
 import 'diagnostics.dart';
 import 'desktop_platform.dart';
 
+part 'plynova_mobile.dart';
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   installErrorReporting();
@@ -16,18 +18,18 @@ class ChessPilotApp extends StatelessWidget {
   const ChessPilotApp({super.key, this.controller});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'ChessPilot',
+    title: 'PlyNova',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: const Color(0xff2d2d2d),
+      scaffoldBackgroundColor: const Color(0xff16131e),
       colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xff4caf50),
+        seedColor: const Color(0xffb6a4ff),
         brightness: Brightness.dark,
-        primary: const Color(0xff4caf50),
+        primary: const Color(0xffb6a4ff),
       ),
       cardTheme: const CardThemeData(
-        color: Color(0xff373737),
+        color: Color(0xff231f2e),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(8)),
@@ -279,9 +281,9 @@ class _PilotControlsState extends State<PilotControls> {
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              controller.isAndroid ? 'ChessPilot+' : 'ChessPilot',
+              controller.isAndroid ? 'PlyNova' : 'ChessPilot',
               style: const TextStyle(
-                color: Color(0xff4caf50),
+                color: Color(0xffb6a4ff),
                 fontSize: 26,
                 fontWeight: FontWeight.bold,
               ),
@@ -437,11 +439,11 @@ class _PilotControlsState extends State<PilotControls> {
         title: const Text('Touch control for chess moves'),
         content: const SingleChildScrollView(
           child: Text(
-            'ChessPilot+ uses Android Accessibility to tap and drag chess pieces when you start Play or Auto. '
+            'PlyNova uses Android Accessibility to tap and drag chess pieces when you start Play or Auto. '
             'The touch service does not read accessibility window text.\n\n'
             'Screen sharing is a separate permission. Captured images are processed on your device. '
             'Stop pauses moves; Exit also ends screen sharing.\n\n'
-            'Continue to Android settings, then choose ChessPilot+ touch control. You can disable it there at any time.',
+            'Continue to Android settings, then choose PlyNova touch control. You can disable it there at any time.',
           ),
         ),
         actions: [
@@ -490,7 +492,7 @@ class _PilotControlsState extends State<PilotControls> {
             const SizedBox(height: 6),
             Text(
               !touch
-                  ? 'Allow ChessPilot+ to tap and drag chess pieces. Turn on ChessPilot+ touch control in Android Accessibility.'
+                  ? 'Allow PlyNova to tap and drag chess pieces. Turn on PlyNova touch control in Android Accessibility.'
                   : ready
                   ? 'Switch to your board. Use the movable bubble for Play, Auto and Stop.'
                   : preparing
@@ -498,7 +500,7 @@ class _PilotControlsState extends State<PilotControls> {
                   : sharing
                   ? failure ??
                         'Capture is not ready. Restart sharing to reconnect your display.'
-                  : 'Share your entire display so ChessPilot+ can read the board. Allow notifications for visible Stop and Exit controls while sharing.',
+                  : 'Share your entire display so PlyNova can read the board. Allow notifications for visible Stop and Exit controls while sharing.',
               style: const TextStyle(fontSize: 13, color: Colors.white70),
             ),
             const SizedBox(height: 10),
@@ -515,19 +517,19 @@ class _PilotControlsState extends State<PilotControls> {
                 ),
                 children: [
                   const Text(
-                    'If Android shows “Restricted setting”, open ChessPilot+ App info, tap the three-dot menu, '
+                    'If Android shows “Restricted setting”, open PlyNova App info, tap the three-dot menu, '
                     'and choose Allow restricted settings if you trust this installation. '
-                    'If the menu is missing, open Settings → Apps → App management (or See all apps) → ChessPilot+ yourself. '
+                    'If the menu is missing, open Settings → Apps → App management (or See all apps) → PlyNova yourself. '
                     'Some phones hide this menu when App info is opened from a shortcut. '
-                    'Then return to Accessibility and enable ChessPilot+ touch control.\n\n'
+                    'Then return to Accessibility and enable PlyNova touch control.\n\n'
                     'The option varies by phone and may be unavailable on managed devices. '
-                    'ChessPilot+ cannot enable this permission for you.',
+                    'PlyNova cannot enable this permission for you.',
                     style: TextStyle(fontSize: 13, color: Colors.white70),
                   ),
                   TextButton.icon(
                     onPressed: () => controller.platformAction('appInfo'),
                     icon: const Icon(Icons.info_outline),
-                    label: const Text('Open ChessPilot+ App info'),
+                    label: const Text('Open PlyNova App info'),
                   ),
                 ],
               ),
@@ -900,106 +902,120 @@ class _PilotControlsState extends State<PilotControls> {
   );
 
   @override
-  Widget build(BuildContext context) => controller.state == null
-      ? Scaffold(
-          body: Center(
-            child: Text(controller.error ?? 'Starting ChessPilot...'),
-          ),
-        )
-      : CallbackShortcuts(
-          bindings: controller.isAndroid
-              ? {}
-              : {
-                  const SingleActivator(LogicalKeyboardKey.escape): changeColor,
-                  const SingleActivator(LogicalKeyboardKey.keyW): () =>
-                      selectColor('White'),
-                  const SingleActivator(LogicalKeyboardKey.keyB): () =>
-                      selectColor('Black'),
-                  const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-                      controller.configure({
-                        'depth': (depth + 1).clamp(10, 30),
-                      }),
-                  const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-                      controller.configure({
-                        'depth': (depth - 1).clamp(10, 30),
-                      }),
-                  const SingleActivator(LogicalKeyboardKey.keyP): () {
-                    play();
+  Widget build(BuildContext context) {
+    if (controller.isAndroid && controller.state != null) {
+      return _PlyNovaMobile(
+        controller: controller,
+        header: _header(),
+        setup: _phoneSetup(),
+        depth: _depthControl(),
+        delay: _delayControl(),
+      );
+    }
+    return controller.state == null
+        ? Scaffold(
+            body: Center(
+              child: Text(controller.error ?? 'Starting ChessPilot...'),
+            ),
+          )
+        : CallbackShortcuts(
+            bindings: controller.isAndroid
+                ? {}
+                : {
+                    const SingleActivator(LogicalKeyboardKey.escape):
+                        changeColor,
+                    const SingleActivator(LogicalKeyboardKey.keyW): () =>
+                        selectColor('White'),
+                    const SingleActivator(LogicalKeyboardKey.keyB): () =>
+                        selectColor('Black'),
+                    const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                        controller.configure({
+                          'depth': (depth + 1).clamp(10, 30),
+                        }),
+                    const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                        controller.configure({
+                          'depth': (depth - 1).clamp(10, 30),
+                        }),
+                    const SingleActivator(LogicalKeyboardKey.keyP): () {
+                      play();
+                    },
+                    const SingleActivator(LogicalKeyboardKey.keyA): toggleAuto,
+                    const SingleActivator(LogicalKeyboardKey.keyD): () {
+                      if (color == null) controller.configure({'mode': 'drag'});
+                    },
+                    const SingleActivator(LogicalKeyboardKey.keyC): () {
+                      if (color == null)
+                        controller.configure({'mode': 'click'});
+                    },
+                    const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+                      if (color == null) {
+                        controller.configure({
+                          'delay': ((delay * 10).round() + 1).clamp(0, 10) / 10,
+                        });
+                      }
+                    },
+                    const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+                      if (color == null) {
+                        controller.configure({
+                          'delay': ((delay * 10).round() - 1).clamp(0, 10) / 10,
+                        });
+                      }
+                    },
+                    const SingleActivator(LogicalKeyboardKey.keyK): () {
+                      if (color != null) {
+                        controller.configure({'kingside': !kingside});
+                      }
+                    },
+                    const SingleActivator(LogicalKeyboardKey.keyQ): () {
+                      if (color != null) {
+                        controller.configure({'queenside': !queenside});
+                      }
+                    },
                   },
-                  const SingleActivator(LogicalKeyboardKey.keyA): toggleAuto,
-                  const SingleActivator(LogicalKeyboardKey.keyD): () {
-                    if (color == null) controller.configure({'mode': 'drag'});
-                  },
-                  const SingleActivator(LogicalKeyboardKey.keyC): () {
-                    if (color == null) controller.configure({'mode': 'click'});
-                  },
-                  const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-                    if (color == null) {
-                      controller.configure({
-                        'delay': ((delay * 10).round() + 1).clamp(0, 10) / 10,
-                      });
-                    }
-                  },
-                  const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-                    if (color == null) {
-                      controller.configure({
-                        'delay': ((delay * 10).round() - 1).clamp(0, 10) / 10,
-                      });
-                    }
-                  },
-                  const SingleActivator(LogicalKeyboardKey.keyK): () {
-                    if (color != null) {
-                      controller.configure({'kingside': !kingside});
-                    }
-                  },
-                  const SingleActivator(LogicalKeyboardKey.keyQ): () {
-                    if (color != null) {
-                      controller.configure({'queenside': !queenside});
-                    }
-                  },
-                },
-          child: Focus(
-            autofocus: true,
-            child: Scaffold(
-              backgroundColor: _compactSetup ? const Color(0xff373737) : null,
-              appBar: controller.isAndroid
-                  ? AppBar(
-                      automaticallyImplyLeading: false,
-                      title: _header(),
-                      titleSpacing: 15,
-                      toolbarHeight: 60,
-                      backgroundColor: Theme.of(
-                        context,
-                      ).scaffoldBackgroundColor,
-                      scrolledUnderElevation: 0,
-                    )
-                  : null,
-              body: SafeArea(
-                child: ListView(
-                  padding: _compactSetup
-                      ? EdgeInsets.zero
-                      : const EdgeInsets.symmetric(
-                          horizontal: 15,
-                          vertical: 12,
-                        ),
-                  children: [
-                    if (!_compactSetup && !controller.isAndroid) ...[
-                      _header(),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_showSetup) ...[_setup(), const SizedBox(height: 12)],
-                    if (!_showSetup ||
-                        controller.state!['engine_ready'] == true && !busy) ...[
-                      if (controller.isAndroid) ...[
-                        _phoneSetup(),
+            child: Focus(
+              autofocus: true,
+              child: Scaffold(
+                backgroundColor: _compactSetup ? const Color(0xff231f2e) : null,
+                appBar: controller.isAndroid
+                    ? AppBar(
+                        automaticallyImplyLeading: false,
+                        title: _header(),
+                        titleSpacing: 15,
+                        toolbarHeight: 60,
+                        backgroundColor: Theme.of(
+                          context,
+                        ).scaffoldBackgroundColor,
+                        scrolledUnderElevation: 0,
+                      )
+                    : null,
+                body: SafeArea(
+                  child: ListView(
+                    padding: _compactSetup
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.symmetric(
+                            horizontal: 15,
+                            vertical: 12,
+                          ),
+                    children: [
+                      if (!_compactSetup && !controller.isAndroid) ...[
+                        _header(),
                         const SizedBox(height: 12),
                       ],
-                      _controls(),
+                      if (_showSetup) ...[_setup(), const SizedBox(height: 12)],
+                      if (!_showSetup ||
+                          controller.state!['engine_ready'] == true &&
+                              !busy) ...[
+                        if (controller.isAndroid) ...[
+                          _phoneSetup(),
+                          const SizedBox(height: 12),
+                        ],
+                        _controls(),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        );
+          );
+  }
 }

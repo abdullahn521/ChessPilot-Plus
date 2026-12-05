@@ -2,15 +2,17 @@ package io.github.otakuweber.chesspilot
 
 import android.accessibilityservice.AccessibilityService
 import android.animation.ValueAnimator
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.view.animation.OvershootInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
@@ -44,21 +46,20 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private val lastBounds = Rect()
     private var state = JSONObject()
     private var bubble: ImageButton? = null
-    private val bubbleLogo by lazy {
-        // Decode the 1024 px app logo once at a size appropriate for the small control.
-        BitmapDrawable(service.resources,BitmapFactory.decodeResource(service.resources,R.drawable.chesspilot_logo,
-            BitmapFactory.Options().apply {inSampleSize=4}))
-    }
+    private val bubbleLogo by lazy { service.getDrawable(R.drawable.plynova_mark) }
     private val stopIcon by lazy {service.getDrawable(R.drawable.ic_overlay_stop)}
-    private var menu = false
+    private var panel: LinearLayout? = null
+    private var panelLabel: android.widget.TextView? = null
+    private var panelParams: WindowManager.LayoutParams? = null
+    private var panelMeasured = false
+    private var lastPanel: Rect? = null
+    private var expand: ImageButton? = null
     private var commandError: String? = null
     private var lastControls: Controls? = null
     private var side: Button? = null
     private var reset: ImageButton? = null
-    private var details: Button? = null
     private var play: ImageButton? = null
     private var auto: ImageButton? = null
-    private var stop: ImageButton? = null
     private val iconTint = ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
         intArrayOf(0xFF9DA7B7.toInt(), Color.WHITE)
@@ -82,7 +83,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
         windows.addView(root, params)
         root.viewTreeObserver.addOnPreDrawListener {
             val moved = !dragging && dock()
-            if (!moved) publishBounds()
+            if (!moved) { placePanel(); publishBounds() }
             !moved
         }
     }
@@ -125,8 +126,20 @@ class PhoneOverlay(private val service: AccessibilityService) {
         val margin = dp(2)
         bounds.set(location[0] - margin, location[1] - margin,
             location[0] + root.width + margin, location[1] + root.height + margin)
-        if (current != epoch || bounds != lastBounds) {
-            try { PlatformBridge.overlay(current,bounds.left,bounds.top,bounds.right,bounds.bottom,true) }
+        val view = panel
+        if (view != null && (!panelMeasured || view.width == 0 || view.height == 0)) return
+        val second = view?.let {
+            it.getLocationOnScreen(location)
+            Rect(location[0] - margin, location[1] - margin,
+                location[0] + it.width + margin, location[1] + it.height + margin)
+        }
+        if (current != epoch || bounds != lastBounds || second != lastPanel) {
+            try {
+                val request = JSONObject().put("command", "overlay_surfaces").put("epoch", current)
+                    .put("controls", bounds.json()).put("panel", second?.json() ?: JSONObject.NULL)
+                val reply = JSONObject(PlatformBridge.request(request.toString()))
+                check(reply.optBoolean("ok")) { reply.optString("error") }
+            }
             catch(error: Exception) {
                 layoutPending=true
                 if (current==PilotRuntime.captureEpoch) PilotRuntime.stopCapture("Floating controls lost capture mapping: ${error.message}")
@@ -134,9 +147,111 @@ class PhoneOverlay(private val service: AccessibilityService) {
             }
             epoch = current
             lastBounds.set(bounds)
+            lastPanel = second
         }
         layoutPending=false
     }
+    private fun Rect.json() = org.json.JSONArray(listOf(left, top, right, bottom))
+
+    private fun boardBounds(): PaneRect? {
+        val board = state.optJSONObject("board") ?: return null
+        val left = board.optDouble("left")
+        val top = board.optDouble("top")
+        val size = board.optDouble("size")
+        if (!left.isFinite() || !top.isFinite() || !size.isFinite() || size <= 0) return null
+        return PaneRect(left.roundToInt(), top.roundToInt(), (left + size).roundToInt(), (top + size).roundToInt())
+    }
+
+    private fun panelLocation(height: Int): PaneRect? {
+        val board = boardBounds() ?: return null
+        val safe = usable()
+        root.getLocationOnScreen(location)
+        val controls = PaneRect(location[0], location[1], location[0] + root.width, location[1] + root.height)
+        return placePerformance(PaneRect(safe.left, safe.top, safe.right, safe.bottom), controls,
+            board, dp(OverlayLayout.WIDTH), height, dp(8))
+    }
+
+    private fun placePanel() {
+        val view = panel ?: return
+        val params = panelParams ?: return
+        val target = panelLocation(view.height.takeIf { it > 0 } ?: dp(128))
+        if (target == null) {
+            closePanel()
+            return
+        }
+        if (params.x != target.left || params.y != target.top) {
+            params.x = target.left
+            params.y = target.top
+            layoutPending = true
+            panelMeasured = false
+            windows.updateViewLayout(view, params)
+        }
+    }
+
+    private fun showPerformance() {
+        if (panel != null) { closePanel(); return }
+        val place = panelLocation(dp(128)) ?: run { openApp(true); return }
+        val view = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            background = glass(15)
+            setPadding(dp(8), dp(6), dp(8), dp(2))
+        }
+        val stats = android.widget.TextView(service).apply {
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            textSize = 12f
+            setTextColor(Color.WHITE)
+        }
+        panelLabel = stats
+        view.addView(stats, LinearLayout.LayoutParams(-1, -2))
+        val engine = icon(R.drawable.ic_overlay_speed, "Open Engine") { openApp(true) }
+        val exit = icon(R.drawable.ic_overlay_exit, "Stop sharing and exit PlyNova") { PilotRuntime.exit(service) }
+        view.addView(panelRow(engine, exit))
+        val layout = WindowManager.LayoutParams(dp(OverlayLayout.WIDTH), WindowManager.LayoutParams.WRAP_CONTENT,
+            params.type, params.flags, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = place.left
+            y = place.top
+        }
+        layoutPending = true
+        panel = view
+        panelParams = layout
+        panelMeasured = false
+        updateStats()
+        windows.addView(view, layout)
+        view.viewTreeObserver.addOnPreDrawListener {
+            panelMeasured = true
+            publishBounds()
+            true
+        }
+        animateRotation(expand, 180f)
+    }
+
+    private fun updateStats() {
+        val search = state.optJSONObject("search")
+        val analysis = state.optJSONObject("analysis")
+        val metrics = analysis?.optJSONObject("metrics")
+        val tablebase = state.optJSONObject("tablebase")?.optJSONObject("result")
+        val profile = search?.optString("profile")?.replaceFirstChar { it.uppercase() } ?: "Blitz"
+        val moveData = if (metrics == null || metrics.isNull("reason") || metrics.optString("reason").isEmpty()) "No recent search"
+            else "${metrics.optLong("elapsed_ms")} ms · depth ${analysis.optInt("depth")}"
+        panelLabel?.text = "$profile · $moveData
+" +
+            (tablebase?.optString("category")?.let { "Syzygy · $it" } ?: state.optString("status", "Local search"))
+    }
+
+    private fun closePanel() {
+        val view = panel ?: return
+        layoutPending = true
+        panel = null
+        panelLabel = null
+        panelParams = null
+        panelMeasured = false
+        windows.removeViewImmediate(view)
+        animateRotation(expand, 0f)
+        publishBounds()
+    }
+
     fun inputReady() = !closed && root.isShown && !layoutPending && !dragging && epoch != 0L && epoch == PilotRuntime.captureEpoch
     private fun draggable(view: View, click: () -> Unit) {
         view.setOnClickListener { click() }
@@ -152,6 +267,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
                 MotionEvent.ACTION_DOWN -> {
                     downX=event.rawX;downY=event.rawY;originX=params.x;originY=params.y;dragging=false
                     longPressed = false
+                    target.drawableHotspotChanged(event.x, event.y)
                     target.isPressed = true
                     if (target.isLongClickable) handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                     true
@@ -198,7 +314,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private fun glass(radius: Int): LayerDrawable {
         val corner = dp(radius).toFloat()
         val surface = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xF5363D4C.toInt(), 0xF2191D28.toInt())).apply {
+            intArrayOf(0xF5332948.toInt(), 0xF2181523.toInt())).apply {
             cornerRadius = corner
         }
         val reflection = GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -217,7 +333,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
             addState(intArrayOf(android.R.attr.state_selected), tile(active))
             addState(intArrayOf(), tile(normal))
         }
-        return RippleDrawable(ColorStateList.valueOf(0x36AFC8FF), tiles, tile(Color.WHITE))
+        return RippleDrawable(ColorStateList.valueOf(0x45BBA6FF), tiles, tile(Color.WHITE))
     }
 
     private fun icon(resource: Int, description: String, action: () -> Unit): ImageButton =
@@ -237,11 +353,21 @@ class PhoneOverlay(private val service: AccessibilityService) {
         if (Build.VERSION.SDK_INT >= 26) tooltipText = value
     }
 
+    private fun animated() = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
+
+    private fun animateRotation(view: View?, angle: Float) {
+        if (view == null) return
+        if (animated()) view.animate().rotation(angle).setDuration(200).start() else view.rotation = angle
+    }
+
     private fun feedback(view: View?, duration: Long = 175) {
-        if (view == null || (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) return
+        if (view == null || !animated()) return
         view.animate().cancel()
         view.alpha = 0.78f
-        view.animate().alpha(1f).setDuration(duration).start()
+        view.scaleX = .87f
+        view.scaleY = .87f
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setInterpolator(DecelerateInterpolator()).setDuration(duration).start()
     }
 
     private fun command(name: String, values: JSONObject = JSONObject()): Boolean {
@@ -260,7 +386,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     private fun toggle() {
         if (closed) return
         expanded = !expanded
-        menu = false
+        closePanel()
         preferences.edit().putBoolean("expanded", expanded).apply()
         layoutPending = true
         render()
@@ -269,13 +395,9 @@ class PhoneOverlay(private val service: AccessibilityService) {
         root.post { dock() }
     }
 
-    private fun showMenu(show: Boolean) {
-        menu = show
-        render()
-    }
-
-    private fun openApp() {
+    private fun openApp(engine: Boolean = false) {
         try {
+            if (engine) PilotRuntime.enginePanelRequest++
             service.startActivity(Intent(service, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         } catch (error: Exception) {
@@ -289,10 +411,9 @@ class PhoneOverlay(private val service: AccessibilityService) {
         bubble = null
         side = null
         reset = null
-        details = null
+        expand = null
         play = null
         auto = null
-        stop = null
         lastControls = null
         root.background = glass(if (expanded) 15 else 24)
         if (!expanded) renderBubble() else renderPanel()
@@ -302,7 +423,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
 
     private fun renderBubble() {
         root.setPadding(0, 0, 0, 0)
-        val control = icon(R.drawable.ic_overlay_stop, "Expand ChessPilot+ controls") {}.apply {
+        val control = icon(R.drawable.ic_overlay_stop, "Expand PlyNova controls") {}.apply {
             setPadding(dp(6), dp(6), dp(6), dp(6))
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = ripple(TILE, ACTIVE, 24)
@@ -321,53 +442,42 @@ class PhoneOverlay(private val service: AccessibilityService) {
 
     private fun renderPanel() {
         root.setPadding(dp(OverlayLayout.SIDE_PADDING), dp(OverlayLayout.VERTICAL_PADDING), dp(OverlayLayout.SIDE_PADDING), dp(OverlayLayout.VERTICAL_PADDING))
-        val top: LinearLayout
-        val bottom: LinearLayout
-        stop = icon(R.drawable.ic_overlay_stop, "Stop operation") { command("stop") }.apply {
-            background = ripple(0xFF48343D.toInt())
+        side = label().apply {
+            isSingleLine = true
+            compoundDrawablePadding = dp(2)
+            setOnClickListener { switchSide() }
         }
-        if (menu) {
-            val back = icon(R.drawable.ic_overlay_back, "Back to controls") { showMenu(false) }
-            val minimise = icon(R.drawable.ic_overlay_minimise, "Minimise") { toggle() }
-            val exit = icon(R.drawable.ic_overlay_exit, "Stop sharing and exit ChessPilot+") {
-                PilotRuntime.exit(service)
-            }
-            top = panelRow(back, minimise, exit)
-            val status = label().apply {
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                background = ripple(TILE)
-            }
-            details = status
-            draggable(status) { openApp() }
-            bottom = panelRow(status, checkNotNull(stop))
-            (status.layoutParams as LinearLayout.LayoutParams).weight = 2f
-        } else {
-            side = label().apply {
-                isSingleLine = true
-                compoundDrawablePadding = dp(2)
-                setOnClickListener { switchSide() }
-            }
-            reset = icon(R.drawable.ic_overlay_reset, "New game") {
-                if (command("new_game")) feedback(reset)
-            }
-            val more = icon(R.drawable.ic_overlay_more, "Controls menu: minimise, game status and exit. Hold to minimise") {}
-            draggable(more) { showMenu(true) }
-            more.setOnLongClickListener { toggle(); true }
-            top = panelRow(checkNotNull(side), checkNotNull(reset), more)
-            play = icon(R.drawable.ic_overlay_play, "Play next move") {
-                if (inputReady()) command("play")
-            }
-            auto = icon(R.drawable.ic_overlay_auto, "Enable automatic moves") {
-                val enabled = !state.optBoolean("auto_mode")
-                if (!enabled || inputReady()) {
-                    if (command("set_auto", JSONObject().put("enabled", enabled))) feedback(auto)
+        reset = icon(R.drawable.ic_overlay_reset, "New game") {
+            if (command("new_game")) {
+                reset?.let { button ->
+                    if (animated()) ObjectAnimator.ofFloat(button, View.ROTATION, 0f, -55f, 0f).apply {
+                        duration = 360
+                        interpolator = OvershootInterpolator(1.4f)
+                    }.start()
                 }
-            }.apply { background = ripple(TILE, ACTIVE) }
-            bottom = panelRow(checkNotNull(play), checkNotNull(auto), checkNotNull(stop))
+            }
         }
+        val minimise = icon(R.drawable.ic_overlay_minimise, "Minimise floating controls") {}
+        draggable(minimise) { toggle() }
+        minimise.setOnLongClickListener { showPerformance(); true }
+        val top = panelRow(checkNotNull(side), checkNotNull(reset), minimise)
+        play = icon(R.drawable.ic_overlay_play, "Play next move") {
+            if (state.optBoolean("busy") || state.optBoolean("auto_mode")) command("stop")
+            else if (inputReady()) command("play")
+        }
+        auto = icon(R.drawable.ic_overlay_auto, "Enable automatic moves") {
+            if (state.optBoolean("busy") || state.optBoolean("auto_mode")) command("stop")
+            else if (inputReady() && command("set_auto", JSONObject().put("enabled", true))) {
+                auto?.let { view ->
+                    if (animated()) ObjectAnimator.ofPropertyValuesHolder(view,
+                        PropertyValuesHolder.ofFloat(View.ROTATION, 0f, 34f, 0f),
+                        PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.25f, 1f),
+                        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.25f, 1f)).apply { duration = 310 }.start()
+                }
+            }
+        }.apply { background = ripple(TILE, ACTIVE) }
+        expand = icon(R.drawable.ic_overlay_expand, "Show performance and exit options") { showPerformance() }
+        val bottom = panelRow(checkNotNull(play), checkNotNull(auto), checkNotNull(expand))
         root.addView(top)
         root.addView(bottom, LinearLayout.LayoutParams(-1, dp(OverlayLayout.TOUCH)).apply {
             topMargin = dp(OverlayLayout.ROW_GAP)
@@ -389,7 +499,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
 
     private fun switchSide() {
         val next = if (state.optString("color") == "w") "b" else "w"
-        if (command("new_game", JSONObject().put("color", next))) feedback(side)
+        command("new_game", JSONObject().put("color", next))
     }
 
     private data class Controls(
@@ -414,20 +524,29 @@ class PhoneOverlay(private val service: AccessibilityService) {
         val result = snapshot.optString("game_result", "").takeUnless { it == "null" }.orEmpty()
         val sharingReady = snapshot.optBoolean("automation_ready")
         val canPlay = !busy && result.isEmpty() && (color == "w" || color == "b") &&
-            snapshot.optBoolean("engine_ready") && sharingReady && !automatic
+            snapshot.optBoolean("engine_ready") && sharingReady && snapshot.optBoolean("turn_confirmed") && !automatic
         val current = Controls(color, busy, automatic, canPlay,
             automatic || canPlay && snapshot.optBoolean("auto_available"), sharingReady,
             snapshot.optString("status"), result,
             commandError ?: if (snapshot.isNull("error")) null else snapshot.optString("error"),
             snapshot.optInt("depth", 10))
         val previous = lastControls
+        updateStats()
         if (current == previous) return
-        if (current.color != previous?.color) updateSide(current.color)
+        if (current.color != previous?.color) {
+            updateSide(current.color)
+            if (previous != null && animated()) side?.let { view ->
+                ObjectAnimator.ofFloat(view, View.ROTATION_Y, -82f, 0f).apply {
+                    duration = 235
+                    interpolator = DecelerateInterpolator()
+                }.start()
+            }
+        }
         lastControls = current
 
         bubble?.apply {
             setImageDrawable(if (busy) stopIcon else bubbleLogo)
-            contentDescription = if (busy) "Stop operation" else "Expand ChessPilot+ controls"
+            contentDescription = if (busy) "Stop operation" else "Expand PlyNova controls"
             isSelected = busy
         }
         side?.isEnabled = !busy
@@ -445,18 +564,22 @@ class PhoneOverlay(private val service: AccessibilityService) {
                 imageTintList = if (problem || result.isNotEmpty()) statusTint else iconTint
             }
         }
-        details?.apply {
-            text = statusText(current)
-            contentDescription = current.error ?: "${statusText(current)}. Search depth ${current.depth}. Open dashboard"
+        play?.apply {
+            val stopping = busy || automatic
+            isEnabled = stopping || current.canPlay
+            if (previous == null || stopping != (previous.busy || previous.automatic)) {
+                setImageResource(if (stopping) R.drawable.ic_overlay_stop else R.drawable.ic_overlay_play)
+                contentDescription = if (stopping) "Stop operation" else "Play next move"
+                tooltipTextCompat(contentDescription.toString())
+                if (previous != null) feedback(this)
+            }
         }
-        play?.isEnabled = current.canPlay
         auto?.apply {
-            isEnabled = current.canAuto
+            isEnabled = busy || current.canAuto
             isSelected = automatic
-            contentDescription = if (automatic) "Disable automatic moves" else "Enable automatic moves"
+            contentDescription = if (busy || automatic) "Stop operation" else "Enable automatic moves"
             tooltipTextCompat(contentDescription.toString())
         }
-        stop?.isEnabled = busy || automatic
     }
 
     private fun updateSide(color: String) {
@@ -503,6 +626,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
 
     fun close() {
         if (closed) return
+        closePanel()
         closed = true
         windows.removeViewImmediate(root)
         if (epoch != 0L && epoch == PilotRuntime.captureEpoch) PlatformBridge.overlay(epoch, 0, 0, 0, 0, false)
@@ -510,7 +634,7 @@ class PhoneOverlay(private val service: AccessibilityService) {
     }
 
     private companion object {
-        val TILE = 0xFF384252.toInt()
-        val ACTIVE = 0xFF355986.toInt()
+        val TILE = 0xFF3B304E.toInt()
+        val ACTIVE = 0xFF64489C.toInt()
     }
 }

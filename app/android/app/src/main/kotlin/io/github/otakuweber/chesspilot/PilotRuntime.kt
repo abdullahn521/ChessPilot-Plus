@@ -11,10 +11,11 @@ object PilotRuntime {
     @Volatile var captureEpoch = 0L
     @Volatile var platformError: String? = null
     @Volatile var dashboardVisible = false
+    @Volatile var enginePanelRequest = 0
     private var initialization = JSONObject()
 
     @Synchronized fun connect(context: Context): String {
-        check(!closing) { "ChessPilot is stopping. Open it again in a moment." }
+        check(!closing) { "PlyNova is stopping. Open it again in a moment." }
         if (session == null) {
             // App-private storage is provided explicitly; Android has no desktop HOME/XDG root.
             val logging=JSONObject(PlatformBridge.request(JSONObject().put("command","configure_diagnostics")
@@ -50,7 +51,7 @@ object PilotRuntime {
             if (!File(native, engine).isFile) {
                 platformError = "Android Stockfish is missing from this build"
             }
-            session = envelope(JSONObject().put("command", "open")).getLong("session")
+            session = envelope(JSONObject().put("command", "open").put("storage", File(context.filesDir, "plynova.json").absolutePath)).getLong("session")
         }
         return JSONObject()
             .put("session", session)
@@ -64,7 +65,7 @@ object PilotRuntime {
         return reply.getJSONObject("result")
     }
     @Synchronized fun command(name: String, values: JSONObject = JSONObject()): JSONObject {
-        val id = checkNotNull(session) { "Open ChessPilot before starting automation" }
+        val id = checkNotNull(session) { "Open PlyNova before starting automation" }
         values.put("command", name).put("session", id)
         return envelope(values)
     }
@@ -87,7 +88,7 @@ object PilotRuntime {
         if (closing) { done(null); return }
         closing = true
         val id = session
-        stopCapture("ChessPilot stopped")
+        stopCapture("PlyNova stopped")
         session = null
         context.stopService(android.content.Intent(context, ProjectionService::class.java))
         Thread({
@@ -99,7 +100,7 @@ object PilotRuntime {
             closing = false
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 if (error != null) {
-                    platformError = "Could not stop ChessPilot: ${error.message}"
+                    platformError = "Could not stop PlyNova: ${error.message}"
                     done(platformError)
                 } else {
                     done(null)
@@ -112,5 +113,6 @@ object PilotRuntime {
         "touch" to (PilotTouchService.current != null),
         "capture" to (captureEpoch != 0L),
         "error" to platformError,
+        "engine_panel_request" to enginePanelRequest,
     )
 }

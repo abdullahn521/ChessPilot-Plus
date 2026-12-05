@@ -139,6 +139,23 @@ class PilotController extends ChangeNotifier {
     );
   }
 
+  Map<String, dynamic>? read(
+    String name, [
+    Map<String, dynamic> values = const {},
+  ]) {
+    if (_disposed || _session == null || _closing != null) return null;
+    try {
+      return _client!.request({
+        ...values,
+        'command': name,
+        'session': _session,
+      });
+    } catch (e) {
+      error = '$e';
+      return null;
+    }
+  }
+
   void command(String name, [Map<String, dynamic> values = const {}]) {
     if (_disposed || _session == null || _closing != null) return;
     if (name == 'initialize' || name == 'initialize_engine') {

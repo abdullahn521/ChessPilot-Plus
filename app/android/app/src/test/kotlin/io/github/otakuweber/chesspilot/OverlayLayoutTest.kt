@@ -12,6 +12,16 @@ class OverlayLayoutTest {
             assertTrue("Density $density", available / 3 >= px(OverlayLayout.TOUCH))
         }
         val height = 2 * OverlayLayout.TOUCH + 2 * OverlayLayout.VERTICAL_PADDING + OverlayLayout.ROW_GAP
-        assertTrue(height in 104..112)
+        assertTrue(height in 102..106)
+    }
+    @Test fun performanceNeverCoversTheBoardOrControls() {
+        val safe = PaneRect(0, 0, 360, 720)
+        val controls = PaneRect(204, 20, 360, 122)
+        val board = PaneRect(0, 145, 360, 505)
+        val panel = requireNotNull(placePerformance(safe, controls, board, 156, 110, 8))
+        assertTrue(safe.contains(panel))
+        assertTrue(!panel.overlaps(controls))
+        assertTrue(!panel.overlaps(board))
+        assertTrue(placePerformance(safe, controls, safe, 156, 110, 8) == null)
     }
 }

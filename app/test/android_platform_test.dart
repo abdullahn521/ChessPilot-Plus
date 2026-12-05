@@ -50,7 +50,14 @@ void main() {
       expect(first.error, isNull);
       first.configure({'depth': 22});
       await tester.pumpWidget(ChessPilotApp(controller: first));
+      expect(find.byType(Slider), findsNothing);
+      await tester.tap(find.text('Engine'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Advanced'));
+      await tester.pumpAndSettle();
       final depthSlider = tester.widget<Slider>(find.byType(Slider));
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
       expect(depthSlider.min, 8);
       expect(depthSlider.max, 30);
       expect(depthSlider.divisions, 22);
@@ -80,9 +87,9 @@ void main() {
         find.textContaining('App management (or See all apps)'),
         findsOneWidget,
       );
-      await tester.ensureVisible(find.text('Open ChessPilot+ App info'));
+      await tester.ensureVisible(find.text('Open PlyNova App info'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Open ChessPilot+ App info'));
+      await tester.tap(find.text('Open PlyNova App info'));
       await tester.pump();
       expect(calls, contains('appInfo'));
       await tester.ensureVisible(find.text('Open accessibility settings'));
@@ -116,6 +123,8 @@ void main() {
       first.notifyListeners();
       await tester.pump();
       expect(find.text('Play Next Move'), findsNothing);
+      await tester.ensureVisible(find.text('Show floating controls'));
+      await tester.pump();
       await tester.tap(find.text('Show floating controls'));
       await tester.pump();
       expect(calls, contains('showControls'));

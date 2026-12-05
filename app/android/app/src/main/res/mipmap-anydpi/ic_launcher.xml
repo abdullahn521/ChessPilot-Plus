@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
-        <bitmap android:src="@drawable/chesspilot_logo" android:gravity="fill" />
+        <bitmap android:src="@drawable/plynova_mark" android:gravity="fill" />
     </item>
 </layer-list>

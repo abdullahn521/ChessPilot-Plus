@@ -1,0 +1,758 @@
+part of 'main.dart';
+
+class _PlyNovaMobile extends StatefulWidget {
+  const _PlyNovaMobile({
+    required this.controller,
+    required this.header,
+    required this.setup,
+    required this.depth,
+    required this.delay,
+  });
+
+  final PilotController controller;
+  final Widget header;
+  final Widget setup;
+  final Widget depth;
+  final Widget delay;
+
+  @override
+  State<_PlyNovaMobile> createState() => _PlyNovaMobileState();
+}
+
+class _PlyNovaMobileState extends State<_PlyNovaMobile> {
+  int section = 0;
+  int lastEnginePanelRequest = 0;
+  List<Map<String, dynamic>> games = [];
+  Map<String, dynamic>? review;
+  int selectedMove = 0;
+
+  PilotController get pilot => widget.controller;
+  Map<String, dynamic> get state => pilot.state!;
+  Map get search => state['search'] as Map? ?? {};
+  Map get tablebase => state['tablebase'] as Map? ?? {};
+  bool get busy => state['busy'] == true;
+
+  static const _destinations = [
+    NavigationDestination(
+      icon: Icon(Icons.home_outlined),
+      selectedIcon: Icon(Icons.home_rounded),
+      label: 'Home',
+    ),
+    NavigationDestination(icon: Icon(Icons.memory_outlined), label: 'Engine'),
+    NavigationDestination(icon: Icon(Icons.history_rounded), label: 'History'),
+    NavigationDestination(icon: Icon(Icons.tune_rounded), label: 'Settings'),
+  ];
+
+  void _go(int next) {
+    setState(() {
+      section = next;
+      if (next == 2) _readHistory();
+    });
+  }
+
+  void _readHistory() {
+    final data = pilot.read('history')?['games'] as List?;
+    games = data?.whereType<Map<String, dynamic>>().toList() ?? [];
+  }
+
+  @override
+  void didUpdateWidget(covariant _PlyNovaMobile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final request = pilot.platformState?['engine_panel_request'] as int? ?? 0;
+    if (request > lastEnginePanelRequest) {
+      lastEnginePanelRequest = request;
+      section = 1;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: widget.header,
+      titleSpacing: 14,
+      scrolledUnderElevation: 0,
+    ),
+    body: SafeArea(
+      top: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 630),
+          child: ListView(
+            key: PageStorageKey(section),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            children: switch (section) {
+              1 => _engine(),
+              2 => _history(),
+              3 => _settings(),
+              _ => _home(),
+            },
+          ),
+        ),
+      ),
+    ),
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: section,
+      onDestinationSelected: _go,
+      destinations: _destinations,
+    ),
+  );
+
+  List<Widget> _home() {
+    final profile = search['profile'] as String? ?? 'blitz';
+    final capture = state['capture_ready'] == true;
+    final side = switch (state['color']) {
+      'w' => 'White',
+      'b' => 'Black',
+      _ => 'Unconfirmed',
+    };
+    return [
+      _panel(
+        child: Row(
+          children: [
+            const SizedBox.square(
+              dimension: 53,
+              child: CustomPaint(painter: _NovaMark()),
+            ),
+            const SizedBox(width: 14),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Board session',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    state['engine_ready'] == true
+                        ? 'Engine ready · $side'
+                        : 'Preparing Stockfish',
+                    style: const TextStyle(color: Color(0xffbeb8ce)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 13),
+      widget.setup,
+      if (capture) ...[
+        const SizedBox(height: 11),
+        FilledButton.icon(
+          onPressed: () => pilot.platformAction('showControls'),
+          icon: const Icon(Icons.open_in_new),
+          label: const Text('Show floating controls'),
+        ),
+      ],
+      if (pilot.error != null && state['engine_ready'] != true)
+        TextButton.icon(
+          onPressed: busy ? null : () => pilot.command('initialize_engine'),
+          icon: const Icon(Icons.refresh),
+          label: const Text('Retry engine setup'),
+        ),
+      const SizedBox(height: 13),
+      _panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Search profile',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 7,
+              runSpacing: 4,
+              children: [
+                for (final entry in const {
+                  'bullet': 'Bullet',
+                  'blitz': 'Blitz',
+                  'rapid': 'Rapid',
+                }.entries)
+                  ChoiceChip(
+                    label: Text(entry.value),
+                    selected: profile == entry.key,
+                    onSelected: busy
+                        ? null
+                        : (_) => pilot.configure({'profile': entry.key}),
+                  ),
+              ],
+            ),
+            Text(switch (search['search_mode']) {
+              'depth' => 'Fixed depth · Advanced selection',
+              'time' => 'Fixed time · Advanced selection',
+              'custom' => 'Custom adaptive search',
+              _ => 'Adaptive search',
+            }, style: const TextStyle(color: Color(0xffbeb8ce))),
+          ],
+        ),
+      ),
+      if (state['new_game_hint'] == true)
+        TextButton.icon(
+          onPressed: busy ? null : () => pilot.command('new_game'),
+          icon: const Icon(Icons.refresh),
+          label: const Text('New game? Confirm reset'),
+        ),
+    ];
+  }
+
+  List<Widget> _engine() {
+    final analysis = state['analysis'] as Map? ?? {};
+    final metrics = analysis['metrics'] as Map? ?? {};
+    return [
+      _panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              state['engine_name'] as String? ?? 'Stockfish',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 9),
+            Wrap(
+              spacing: 15,
+              runSpacing: 8,
+              children: [
+                if (state['startup_ms'] case final num value)
+                  _metric('Startup', '${value.toInt()} ms'),
+                if (metrics['elapsed_ms'] case final num value)
+                  _metric('Search', '${value.toInt()} ms'),
+                if (analysis['depth'] case final num value)
+                  _metric('Depth', value.toString()),
+                if (metrics['nps'] case final num value)
+                  _metric('Nodes/s', value.toString()),
+                if (state['ponder_hits'] case final num value)
+                  _metric('Ponder hits', value.toString()),
+              ],
+            ),
+            if (tablebase['result'] case final Map result)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  'Syzygy · ${result['category']}${result['dtz'] == null ? '' : ' · DTZ ${result['dtz']}'}',
+                ),
+              ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: busy || state['engine_ready'] != true
+                  ? null
+                  : () => pilot.command('benchmark_engine'),
+              icon: const Icon(Icons.speed_outlined),
+              label: const Text('Run device benchmark'),
+            ),
+            if (state['benchmark'] case final List samples)
+              for (final sample in samples.whereType<Map>())
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    '${sample['position']} · ${sample['elapsed_ms']} ms · depth ${sample['depth']}',
+                  ),
+                ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      _panel(
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Advanced'),
+          children: [
+            _enum(
+              'Search mode',
+              search['search_mode'] as String? ?? 'adaptive',
+              const {
+                'adaptive': 'Adaptive',
+                'depth': 'Fixed depth',
+                'time': 'Fixed time',
+                'custom': 'Custom adaptive',
+              },
+              (value) => pilot.configure({
+                'search_mode': value,
+                'time_ms': search['maximum_ms'] ?? 1000,
+                'minimum_ms': search['minimum_ms'] ?? 150,
+                'maximum_ms': search['maximum_ms'] ?? 1000,
+              }),
+            ),
+            widget.depth,
+            if (search['search_mode'] == 'time')
+              _number(
+                'Time limit (ms)',
+                search['time_ms'] as int? ?? 1000,
+                50,
+                15000,
+                (value) =>
+                    pilot.configure({'search_mode': 'time', 'time_ms': value}),
+              ),
+            if (search['search_mode'] == 'custom') ...[
+              _number(
+                'Minimum time (ms)',
+                search['minimum_ms'] as int? ?? 150,
+                50,
+                search['maximum_ms'] as int? ?? 1000,
+                (value) => pilot.configure({
+                  'search_mode': 'custom',
+                  'minimum_ms': value,
+                  'maximum_ms': search['maximum_ms'],
+                }),
+              ),
+              _number(
+                'Maximum time (ms)',
+                search['maximum_ms'] as int? ?? 1000,
+                search['minimum_ms'] as int? ?? 150,
+                15000,
+                (value) => pilot.configure({
+                  'search_mode': 'custom',
+                  'minimum_ms': search['minimum_ms'],
+                  'maximum_ms': value,
+                }),
+              ),
+            ],
+            _number(
+              'Engine threads',
+              search['threads'] as int? ?? 2,
+              1,
+              8,
+              (value) => pilot.configure({'threads': value}),
+            ),
+            _number(
+              'Hash (MB)',
+              search['hash_mb'] as int? ?? 128,
+              64,
+              512,
+              (value) => pilot.configure({'hash_mb': value}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Pondering'),
+              subtitle: const Text('Experimental · Auto play'),
+              value: search['ponder'] == true,
+              onChanged: busy
+                  ? null
+                  : (value) => pilot.configure({'ponder': value}),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Widget _number(
+    String label,
+    int value,
+    int min,
+    int max,
+    ValueChanged<int> changed,
+  ) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(label),
+    trailing: Text('$value'),
+    onTap: busy
+        ? null
+        : () async {
+            String input = '$value';
+            final next = await showDialog<int>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(label),
+                content: TextFormField(
+                  initialValue: '$value',
+                  autofocus: true,
+                  decoration: InputDecoration(helperText: '$min–$max'),
+                  keyboardType: TextInputType.number,
+                  onChanged: (next) => input = next,
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      final parsed = int.tryParse(input);
+                      if (parsed != null && parsed >= min && parsed <= max)
+                        Navigator.pop(context, parsed);
+                    },
+                    child: const Text('Apply'),
+                  ),
+                ],
+              ),
+            );
+            if (next != null && mounted) changed(next);
+          },
+  );
+
+  Widget _enum(
+    String label,
+    String value,
+    Map<String, String> entries,
+    ValueChanged<String> changed,
+  ) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(label),
+    trailing: DropdownButton<String>(
+      value: entries.containsKey(value) ? value : entries.keys.first,
+      items: [
+        for (final item in entries.entries)
+          DropdownMenuItem(value: item.key, child: Text(item.value)),
+      ],
+      onChanged: busy
+          ? null
+          : (next) {
+              if (next != null) changed(next);
+            },
+    ),
+  );
+
+  List<Widget> _history() {
+    final game = review;
+    if (game == null) {
+      return [
+        if (games.isEmpty) const _EmptyHistory(),
+        for (final item in games)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _panel(
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  item['complete'] == true ? 'Completed game' : 'Partial game',
+                ),
+                subtitle: Text(
+                  '${item['length']} moves · ${item['profile']} · ${item['result']}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => setState(() {
+                  review = pilot.read('game', {'id': item['id']});
+                  selectedMove = 0;
+                }),
+              ),
+            ),
+          ),
+      ];
+    }
+    final moves = (game['plies'] as List).whereType<Map>().toList();
+    final active = moves.isEmpty ? null : moves[selectedMove];
+    return [
+      Row(
+        children: [
+          IconButton(
+            tooltip: 'Return to history',
+            onPressed: () => setState(() => review = null),
+            icon: const Icon(Icons.arrow_back),
+          ),
+          Expanded(
+            child: Text(
+              game['complete'] == true ? 'Game review' : 'Partial game review',
+            ),
+          ),
+          IconButton(
+            tooltip: 'Copy PGN',
+            onPressed: () async {
+              await Clipboard.setData(
+                ClipboardData(text: game['pgn'] as String),
+              );
+              if (mounted)
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(const SnackBar(content: Text('PGN copied')));
+            },
+            icon: const Icon(Icons.copy_all_outlined),
+          ),
+          IconButton(
+            tooltip: 'Delete game',
+            onPressed: () => setState(() {
+              pilot.command('delete_game', {'id': game['id']});
+              review = null;
+              _readHistory();
+            }),
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ),
+      _panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Evaluation',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            if (moves.any((move) => move['evaluation_cp'] is num))
+              SizedBox(
+                height: 90,
+                child: CustomPaint(painter: _EvaluationLine(moves)),
+              )
+            else
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('No recorded evaluations'),
+              ),
+          ],
+        ),
+      ),
+      if (active != null)
+        TextButton.icon(
+          onPressed: busy
+              ? null
+              : () {
+                  pilot.command('analyze', {'fen': active['fen']});
+                  _go(1);
+                },
+          icon: const Icon(Icons.search),
+          label: Text('Analyse after ${active['san']}'),
+        ),
+      for (var i = 0; i < moves.length; i++)
+        ListTile(
+          selected: selectedMove == i,
+          dense: true,
+          title: Text('${i + 1}. ${moves[i]['san']}'),
+          trailing: Text(
+            moves[i]['search_ms'] == null ? '' : '${moves[i]['search_ms']} ms',
+          ),
+          onTap: () => setState(() => selectedMove = i),
+        ),
+    ];
+  }
+
+  List<Widget> _settings() => [
+    _panel(
+      child: Column(
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('My pieces are normally at the bottom'),
+            subtitle: const Text(
+              'Uses the detected orientation when it can be verified.',
+            ),
+            value: state['bottom_convention'] == true,
+            onChanged: busy
+                ? null
+                : (value) => pilot.configure({'bottom_convention': value}),
+          ),
+          _enum(
+            'Player side',
+            state['color'] as String? ?? 'auto',
+            const {'auto': 'Unconfirmed', 'w': 'White', 'b': 'Black'},
+            (value) => pilot.command('new_game', {
+              'color': value == 'auto' ? null : value,
+            }),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Confirm it is my turn'),
+            subtitle: const Text(
+              'Confirm the turn when resuming an untracked game. If orientation is unknown, your selected side must be at the bottom.',
+            ),
+            onTap: busy || state['color'] == null
+                ? null
+                : () => pilot.configure({'turn_confirmed': true}),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Calibrate visible board'),
+            onTap: busy || state['capture_ready'] != true
+                ? null
+                : () => pilot.command('calibrate_board'),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('New game'),
+            onTap: busy ? null : () => pilot.command('new_game'),
+          ),
+          _enum(
+            'Touch gesture',
+            state['mode'] as String? ?? 'drag',
+            const {'drag': 'Drag', 'click': 'Tap'},
+            (value) => pilot.configure({'mode': value}),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Kingside castling'),
+            value: state['kingside'] == true,
+            onChanged: busy ? null : (v) => pilot.configure({'kingside': v}),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Queenside castling'),
+            value: state['queenside'] == true,
+            onChanged: busy ? null : (v) => pilot.configure({'queenside': v}),
+          ),
+          widget.delay,
+        ],
+      ),
+    ),
+    const SizedBox(height: 12),
+    _panel(
+      child: Column(
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Lichess endgame lookup'),
+            subtitle: const Text(
+              'Shares verified endgame positions with Lichess for this session.',
+            ),
+            value: tablebase['enabled'] == true,
+            onChanged: (on) async {
+              if (!on) {
+                pilot.configure({'cloud_tablebase': false});
+                return;
+              }
+              final allowed = await showDialog<bool>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Text('Use Lichess endgame lookup?'),
+                  content: const Text(
+                    'Eligible board positions are sent as chess notation. Only use this with local play or explicitly engine-permitted games.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('Enable lookup'),
+                    ),
+                  ],
+                ),
+              );
+              if (mounted && allowed == true)
+                pilot.configure({'cloud_tablebase': true});
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Diagnostics / logs'),
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => DiagnosticsDialog(controller: pilot),
+            ),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('About PlyNova'),
+            onTap: () => showAboutDialog(
+              context: context,
+              applicationName: 'PlyNova',
+              applicationVersion: '2.0.0',
+              children: const [
+                Text(
+                  'Based on ChessPilot. Engine by the Stockfish contributors. Optional endgame data by Lichess.',
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  ];
+
+  Widget _metric(String label, String value) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+      Text(label),
+    ],
+  );
+
+  Widget _panel({required Widget child}) => Card(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(15, 13, 15, 13),
+      child: child,
+    ),
+  );
+}
+
+class _EmptyHistory extends StatelessWidget {
+  const _EmptyHistory();
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.all(22),
+    child: Text(
+      'Confirmed moves are saved here after the game ends or you reset it.',
+    ),
+  );
+}
+
+class _EvaluationLine extends CustomPainter {
+  const _EvaluationLine(this.moves);
+  final List<Map> moves;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = const Color(0xff9c87fc)
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    final path = Path();
+    var connected = false;
+    for (var i = 0; i < moves.length; i++) {
+      final value = moves[i]['evaluation_cp'] as num?;
+      if (value == null) {
+        connected = false;
+        continue;
+      }
+      final x = i / (moves.length < 2 ? 1 : moves.length - 1) * size.width;
+      final y = (0.5 - value.clamp(-1000, 1000) / 2000) * size.height;
+      if (connected) {
+        path.lineTo(x, y);
+      } else {
+        path.moveTo(x, y);
+      }
+      connected = true;
+    }
+    canvas.drawLine(
+      Offset(0, size.height / 2),
+      Offset(size.width, size.height / 2),
+      Paint()..color = const Color(0xff554c6b),
+    );
+    canvas.drawPath(path, line);
+  }
+
+  @override
+  bool shouldRepaint(_EvaluationLine oldDelegate) => oldDelegate.moves != moves;
+}
+
+class _NovaMark extends CustomPainter {
+  const _NovaMark();
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 48, size.height / 48);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(0, 0, 48, 48),
+        const Radius.circular(12),
+      ),
+      Paint()..color = const Color(0xff27213b),
+    );
+    final knight = Path()
+      ..moveTo(9, 34)
+      ..lineTo(31, 34)
+      ..lineTo(32, 29)
+      ..lineTo(27, 17)
+      ..lineTo(19, 10)
+      ..lineTo(17, 18)
+      ..lineTo(10, 24)
+      ..lineTo(13, 28)
+      ..lineTo(20, 25)
+      ..lineTo(16, 31)
+      ..close();
+    canvas.drawPath(knight, Paint()..color = const Color(0xfff2edff));
+    final nova = Path()
+      ..moveTo(36, 6)
+      ..lineTo(38, 12)
+      ..lineTo(44, 14)
+      ..lineTo(38, 16)
+      ..lineTo(36, 22)
+      ..lineTo(34, 16)
+      ..lineTo(28, 14)
+      ..lineTo(34, 12)
+      ..close();
+    canvas.drawPath(nova, Paint()..color = const Color(0xff9c87fc));
+  }
+
+  @override
+  bool shouldRepaint(_NovaMark oldDelegate) => false;
+}

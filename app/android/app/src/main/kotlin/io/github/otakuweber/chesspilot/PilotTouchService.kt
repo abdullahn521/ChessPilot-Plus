@@ -14,6 +14,7 @@ class PilotTouchService : AccessibilityService() {
     private var active = false
     private var overlay: PhoneOverlay? = null
     private var lastSnapshot = 0L
+    private var lastScan = 0L
     private val poll = object : Runnable {
         override fun run() {
             if (current !== this@PilotTouchService) return
@@ -23,7 +24,15 @@ class PilotTouchService : AccessibilityService() {
                     if (overlay == null) overlay = PhoneOverlay(this@PilotTouchService)
                     val now=android.os.SystemClock.uptimeMillis()
                     if (now-lastSnapshot>=250) {
-                        overlay?.update(PilotRuntime.command("status").getJSONObject("state"))
+                        val state = PilotRuntime.command("status").getJSONObject("state")
+                        overlay?.update(state)
+                        if (state.optJSONObject("tablebase")?.optBoolean("enabled") == true) CloudTablebase.poll()
+                        if (!state.optBoolean("busy") && state.optBoolean("capture_ready") &&
+                            state.optBoolean("authorized_game") && !state.optBoolean("new_game_hint") &&
+                            now - lastScan >= 3_000) {
+                            runCatching { PilotRuntime.command("scan_board") }
+                            lastScan = now
+                        }
                         lastSnapshot=now
                     }
                 } else {
@@ -109,7 +118,7 @@ class PilotTouchService : AccessibilityService() {
         if (current === this) {
             current = null
             PlatformBridge.inputConnected(false)
-            PilotRuntime.stopCapture("Touch control is off. Enable ChessPilot in Android Accessibility, then share your display again.")
+            PilotRuntime.stopCapture("Touch control is off. Enable PlyNova in Android Accessibility, then share your display again.")
         }
         super.onDestroy()
     }
