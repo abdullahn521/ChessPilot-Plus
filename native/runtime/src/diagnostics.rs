@@ -302,6 +302,10 @@ pub fn configure(directory: Option<&Path>) -> io::Result<PathBuf> {
     Ok(path)
 }
 pub fn ensure() {
+    install();
+    if cfg!(target_os = "android") {
+        return;
+    }
     if LOGGER
         .status
         .lock()

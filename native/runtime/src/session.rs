@@ -7,6 +7,7 @@ use crate::{
     engine::{Analysis, EngineService, PonderStatus, Score, Timeouts},
     history::History,
     preferences::EnginePreferences,
+    recognition::{ScanMode, ScanState},
     resources,
     storage::Storage,
     tablebase::Tablebase,
@@ -35,6 +36,11 @@ struct State {
     engine_preferences: EnginePreferences,
     engine_name: Option<String>,
     engine_variant: Option<&'static str>,
+    engine_executable: Option<String>,
+    engine_fallback: Option<String>,
+    search_sequence: u64,
+    search_identity: Option<(u64, String)>,
+    search_live: bool,
     startup_ms: Option<u64>,
     ponder: PonderStatus,
     benchmark: Option<Value>,
@@ -60,7 +66,7 @@ struct State {
     manual_color: bool,
     orientation: Option<Color>,
     turn_confirmed: bool,
-    missed_scans: u8,
+    recognition: ScanState,
     calibration: Option<Calibration>,
     auto_recognition: bool,
     overlay_animations: bool,
@@ -79,6 +85,11 @@ impl Default for State {
             engine_preferences: EnginePreferences::default(),
             engine_name: None,
             engine_variant: None,
+            engine_executable: None,
+            engine_fallback: None,
+            search_sequence: 0,
+            search_identity: None,
+            search_live: false,
             startup_ms: None,
             ponder: PonderStatus::default(),
             benchmark: None,
@@ -103,7 +114,7 @@ impl Default for State {
             manual_color: false,
             orientation: None,
             turn_confirmed: false,
-            missed_scans: 0,
+            recognition: ScanState::default(),
             calibration: None,
             auto_recognition: true,
             overlay_animations: true,
@@ -154,6 +165,13 @@ fn score(value: Option<Score>) -> Value {
         None => Value::Null,
     }
 }
+fn capture_identity() -> Value {
+    #[cfg(target_os = "android")]
+    if let Some((epoch, revision)) = crate::android::bridge().capture_identity() {
+        return json!({"epoch":epoch,"revision":revision});
+    }
+    Value::Null
+}
 fn known_position(state: &State) -> Option<KnownPosition> {
     if !state.history_valid || state.game.last_fen.is_empty() {
         return None;
@@ -165,7 +183,8 @@ fn known_position(state: &State) -> Option<KnownPosition> {
     })
 }
 fn clear_game(state: &mut State, color: Option<Color>) {
-    state.history.finish(state.game_result);
+    let result = state.game_result;
+    state.history.finish(result);
     state.tablebase.clear_position();
     state.game_lookup = false;
     state.game = GameState {
@@ -175,8 +194,10 @@ fn clear_game(state: &mut State, color: Option<Color>) {
     };
     state.game_result = None;
     state.new_game_hint = false;
+    state.search_identity = None;
+    state.search_live = false;
     state.timing = None;
-    state.missed_scans = 0;
+    state.recognition = ScanState::default();
     state.turn_confirmed = false;
     state.history_valid = false;
     state.rule50_known = false;
@@ -233,7 +254,7 @@ fn confirm(state: &mut State, position: KnownPosition) -> Result<(), String> {
     state.game.geometry = Some(position.geometry);
     state.confirmed_source = Some(position.source);
     state.history_valid = true;
-    state.missed_scans = 0;
+    state.recognition.ready();
     state.turn_confirmed = true;
     state.input_in_flight = false;
     Ok(())
@@ -397,7 +418,7 @@ impl Session {
             "game_result":s.game_result,
             "engine_ready":s.engine_ready,"capture_ready":s.capture_ready,"automation_ready":s.capture_ready && crate::desktop::SUPPORTED,
             "confirmed_fen":if s.game.last_fen.is_empty(){None}else{Some(&s.game.last_fen)},
-            "auto_mode":s.auto_mode,"auto_available":s.game_result.is_none() && s.engine_ready && s.capture_ready && s.game.color_indicator.is_some() && s.authorized_game && (!cfg!(target_os = "android") || s.turn_confirmed),
+            "auto_mode":s.auto_mode,"auto_available":s.game_result.is_none() && s.engine_ready && s.capture_ready && s.game.color_indicator.is_some() && s.authorized_game && (!cfg!(target_os = "android") || (s.turn_confirmed && !s.new_game_hint)),
             "generation":self.generation.load(Ordering::Acquire),"error":s.error,"download":s.download});
         let extra = json!({
             "search":s.engine_preferences.snapshot(), "tablebase":s.tablebase.snapshot(),
@@ -405,14 +426,26 @@ impl Session {
             "bottom_convention":s.bottom_convention, "turn_confirmed":s.turn_confirmed,
             "manual_color":s.manual_color, "new_game_hint":s.new_game_hint,
             "calibrated":s.calibration.is_some(), "auto_recognition":s.auto_recognition,
-            "missed_scans":s.missed_scans,
+            "missed_scans":s.recognition.failures(),
+            "recognition_status":s.recognition.status,
+            "recognition_paused":s.recognition.paused(),
+            "auto_scan_available":!s.busy && s.capture_ready && s.authorized_game
+                && s.auto_recognition && !s.new_game_hint
+                && s.recognition.can_start(std::time::Instant::now()),
+            "capture_identity":capture_identity(),
             "overlay_animations":s.overlay_animations, "overlay_contrast":s.overlay_contrast,
             "engine_name":s.engine_name, "startup_ms":s.startup_ms, "benchmark":s.benchmark,"timing":s.timing,
-            "engine_variant":s.engine_variant,
+            "engine_variant":s.engine_variant,"engine_executable":s.engine_executable,
+            "engine_fallback":s.engine_fallback,
+            "recent_moves":if s.capture_ready && s.history_valid { s.history.recent_moves() } else { vec![] },
+            "search_identity":s.search_identity.as_ref().map(|(generation,fen)|json!({
+                "generation":generation,"sequence":s.search_sequence,"fen":fen,"live":s.search_live
+                    && *generation==self.generation.load(Ordering::Acquire) && s.busy
+            })),
             "ponder_hits":s.ponder.hits, "ponder_misses":s.ponder.misses,
             "ponder_active":s.ponder.active,
             "board":s.game.geometry.zip(s.confirmed_source).map(|(g,c)|json!({"left":g.x + f64::from(c.x),"top":g.y + f64::from(c.y),"size":g.square_size*8.0})),
-            "analysis":s.analysis.as_ref().map(|a|json!({"best_move":a.best_move,"updated_fen":a.updated_fen,"depth":a.depth,"score":score(a.score),"stopped":a.stopped,"metrics":a.metrics.snapshot()}))
+            "analysis":s.analysis.as_ref().map(|a|json!({"best_move":a.best_move,"updated_fen":a.updated_fen,"depth":a.depth,"score":score(a.score),"stopped":a.stopped,"ponder_move":a.ponder_move,"metrics":a.metrics.snapshot()}))
         });
         if let (Value::Object(values), Value::Object(extra)) = (&mut value, extra) {
             values.extend(extra);
@@ -452,6 +485,9 @@ impl Session {
             .get("overlay_contrast")
             .map(|v| v.as_bool().ok_or("Expected overlay contrast boolean"))
             .transpose()?;
+        if cfg!(target_os = "android") && turn == Some(true) {
+            return Err("Confirm the turn using a fresh board scan".into());
+        }
         if (bottom.is_some() || turn.is_some()) && s.busy {
             return Err("Stop before changing recognition settings".into());
         }
@@ -634,82 +670,54 @@ impl Session {
         }
     }
 
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
-    pub fn scan_board(self: &Arc<Self>, calibrate: bool) -> Result<(), String> {
-        {
-            let state = lock(&self.state);
-            if !state.capture_ready || !state.authorized_game {
-                return Err("Share a permitted board before scanning".into());
-            }
+    pub fn dismiss_restart(&self) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        if self.closed.load(Ordering::Acquire) || state.busy || !state.new_game_hint {
+            return Err("There is no pending new game to dismiss".into());
         }
-        self.launch("scan", move |session, id| {
-            use crate::{desktop, recognition};
-            use std::time::Duration;
+        state.new_game_hint = false;
+        state.turn_confirmed = false;
+        state.recognition.dismissed_opening = true;
+        state.recognition.pause();
+        Ok(())
+    }
 
-            let (previous, saved) = {
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    pub fn scan_board(self: &Arc<Self>, mode: ScanMode) -> Result<(), String> {
+        self.launch(mode.operation(), move |session, id| {
+            use crate::{desktop, recognition};
+            use std::time::{Duration, Instant};
+
+            let (previous, saved, selected) = {
                 let state = lock(&session.state);
-                (state.game.last_fen.clone(), state.calibration)
+                if mode == ScanMode::ConfirmRestart && !state.new_game_hint {
+                    return Err("There is no pending new game to confirm".into());
+                }
+                (state.game.last_fen.clone(), state.calibration, state.game.color_indicator)
             };
             let mut vision = lock(&session.vision);
             let reader = vision.as_mut().ok_or("Board detector is unavailable")?;
             let (mut capture, _) = desktop::open()?;
-            reader.calibrate(if calibrate { None } else { saved });
-            let mut consensus = None;
-            for index in 0..3 {
-                if index != 0 {
-                    thread::sleep(Duration::from_millis(170));
-                }
-                if session.cancelled.load(Ordering::Acquire) {
-                    return Ok(());
-                }
-                let raw =
-                    desktop::capture_positions(&mut capture, reader, true, &session.cancelled)?;
-                let Some((board, orientation)) = recognition::orient(&raw, Some(&previous))? else {
-                    let mut state = lock(&session.state);
-                    if session.generation.load(Ordering::Acquire) == id {
-                        state.missed_scans = state.missed_scans.saturating_add(1);
-                        state.orientation = None;
-                        state.turn_confirmed = false;
-                        if state.calibration.is_some_and(|(_, width, height)| {
-                            (width, height) != (raw.source.width, raw.source.height)
-                        }) {
-                            state.calibration = None;
-                            session.save(&state);
-                        }
-                    }
-                    return Err("Board not visible".into());
-                };
-                desktop::Capture::validate_board(&capture, board.geometry)?;
-                if let Some((last, _, source, timestamp)) = &consensus {
-                    let last: &chesspilot_core::detection::DetectedBoard = last;
-                    if last.fen != board.fen
-                        || (last.geometry.x - board.geometry.x).abs() > 6.0
-                        || (last.geometry.y - board.geometry.y).abs() > 6.0
-                        || (last.geometry.square_size - board.geometry.square_size).abs() > 1.0
-                        || *source != raw.source
-                        || *timestamp >= raw.captured_at
-                    {
-                        return Err("Board is changing. Hold it steady and scan again.".into());
-                    }
-                }
-                consensus = Some((board, orientation, raw.source, raw.captured_at));
-            }
-            let (board, orientation, source, _) = consensus.unwrap();
+            reader.calibrate(if mode == ScanMode::Calibrate { None } else { saved });
+            let (board, orientation, source) = recognition::stable_board(
+                &mut capture, reader, Some(&previous), &session.cancelled,
+                Instant::now() + Duration::from_secs(3)
+            )?;
+            use desktop::Capture;
             let mut state = lock(&session.state);
             if session.generation.load(Ordering::Acquire) != id {
                 return Ok(());
             }
+            capture.validate_board(board.geometry)?;
             let initial = orientation.is_some()
-                && recognition::placement(&board.fen)
-                    == recognition::placement(recognition::INITIAL);
+                && recognition::placement(&board.fen) == recognition::placement(recognition::INITIAL);
             let different = recognition::placement(&previous) != recognition::placement(&board.fen);
+            if mode == ScanMode::ConfirmRestart && !initial {
+                return Err("Show the opening position to confirm the new game".into());
+            }
             if initial && different && !previous.is_empty() {
-                let restart = recognition::restart(
-                    state.game_result.is_some(),
-                    state.missed_scans >= 2,
-                    &previous,
-                );
-                if restart == recognition::Restart::Confirm {
+                let restart = recognition::restart(state.game_result.is_some(), state.recognition.failures() >= 2, &previous);
+                if mode == ScanMode::ConfirmRestart || restart == recognition::Restart::Confirm {
                     #[cfg(target_os = "android")]
                     crate::android::bridge().reset_game()?;
                     let color = if state.bottom_convention && !state.manual_color {
@@ -718,30 +726,29 @@ impl Session {
                         state.game.color_indicator
                     };
                     clear_game(&mut state, color);
-                    (state.settings.kingside, state.settings.queenside) =
-                        state.castling_preferences;
+                    (state.settings.kingside, state.settings.queenside) = state.castling_preferences;
                     state.analysis = None;
                     session.generation.fetch_add(1, Ordering::AcqRel);
                     session.save(&state);
                 } else {
-                    state.new_game_hint = true;
                     state.turn_confirmed = false;
-                    state.status = match restart {
-                        recognition::Restart::SuggestRestarted => {
-                            "Board restarted? Confirm new game."
-                        }
-                        _ => "New game? Confirm to reset.",
+                    state.new_game_hint = !state.recognition.dismissed_opening;
+                    state.recognition.ready();
+                    if state.new_game_hint {
+                        state.recognition.status = Some(if restart == recognition::Restart::SuggestRestarted {
+                            "Board restarted? Confirm or dismiss."
+                        } else { "New game? Confirm or dismiss." }.into());
+                    } else {
+                        state.recognition.pause();
                     }
-                    .into();
                     return Ok(());
                 }
             }
+            state.recognition.ready();
+            state.new_game_hint = false;
+            state.recognition.dismissed_opening = false;
+            state.turn_confirmed = initial || !different;
             state.orientation = orientation;
-            if !different {
-                state.new_game_hint = false;
-                state.turn_confirmed = true;
-            }
-            state.missed_scans = 0;
             state.game.geometry = Some(board.geometry);
             state.confirmed_source = Some(source);
             if state.bottom_convention
@@ -750,33 +757,38 @@ impl Session {
             {
                 state.game.color_indicator = orientation;
             }
-            if initial {
+            if mode == ScanMode::ConfirmTurn {
+                let color = selected.ok_or("Select your playing side first")?;
+                let bottom = orientation.unwrap_or(color);
+                let fen = if orientation.is_none() && bottom == Color::Black {
+                    chesspilot_core::fen::flip_board(&board.fen)?
+                } else {
+                    board.fen
+                };
+                let position = format!("{} {} - - 0 1", recognition::placement(&fen), color.fen());
+                position.parse::<chess::Board>().map_err(|_| "The detected board is not legal for the selected turn")?;
+                if state.history_valid && (!different && previous.split_whitespace().nth(1) != Some(color.fen())) {
+                    return Err("The confirmed game is waiting for the opponent".into());
+                }
+                if different && !previous.is_empty() {
+                    return Err("The board differs from the confirmed game. Use Reset for a different game.".into());
+                }
+                state.orientation = Some(bottom);
                 state.turn_confirmed = true;
             }
-            if calibrate {
-                state.calibration = Some(vision::calibrated_region(
-                    board.geometry,
-                    source.width,
-                    source.height,
-                ));
+            if mode == ScanMode::Calibrate {
+                state.calibration = Some(vision::calibrated_region(board.geometry, source.width, source.height));
                 session.save(&state);
             } else {
                 session.invalidate_calibration(&mut state, board.geometry, source);
             }
-            state.status = if calibrate {
-                "Board region calibrated"
-            } else if orientation.is_some() {
-                "Board orientation verified"
-            } else {
-                "Board detected. Confirm the side and turn if needed."
-            }
-            .into();
+            log::debug!(target:"recognition", "Scan generation {id} confirmed geometry and orientation");
             Ok(())
         })
     }
 
     #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
-    pub fn scan_board(self: &Arc<Self>, _calibrate: bool) -> Result<(), String> {
+    pub fn scan_board(self: &Arc<Self>, _mode: ScanMode) -> Result<(), String> {
         Err("Board capture is unavailable on this platform".into())
     }
 
@@ -794,6 +806,9 @@ impl Session {
         self.cancel();
         self.generation.fetch_add(1, Ordering::AcqRel);
         s.auto_mode = false;
+        s.search_live = false;
+        s.ponder.active = false;
+        s.recognition.pause();
         if s.input_in_flight {
             s.history_valid = false;
         }
@@ -804,11 +819,13 @@ impl Session {
         let mut s = lock(&self.state);
         self.stop_locked(&mut s);
         s.capture_ready = false;
+        s.analysis = None;
+        s.search_identity = None;
         s.tablebase.clear_position();
         s.authorized_game = !cfg!(target_os = "android");
         s.orientation = None;
         s.turn_confirmed = false;
-        s.missed_scans = 0;
+        s.recognition = ScanState::default();
         if reason.contains("changed") {
             s.calibration = None;
             self.save(&s);
@@ -822,6 +839,7 @@ impl Session {
         operation: &'static str,
         task: impl FnOnce(&Arc<Self>, u64) -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
+        let scanning = matches!(operation, "scan" | "recognition_auto");
         let mut slot = lock(&self.worker);
         let id;
         {
@@ -831,6 +849,19 @@ impl Session {
             }
             if state.busy {
                 return Err("A native operation is already running".into());
+            }
+            if scanning && (!state.capture_ready || !state.authorized_game) {
+                return Err("Share a permitted board before scanning".into());
+            }
+            if operation == "recognition_auto"
+                && (!state.auto_recognition
+                    || state.new_game_hint
+                    || !state.recognition.can_start(std::time::Instant::now()))
+            {
+                return Err("Automatic recognition is not due".into());
+            }
+            if operation == "scan" {
+                state.recognition.ready();
             }
             if matches!(operation, "play" | "auto") {
                 if !state.authorized_game {
@@ -857,7 +888,9 @@ impl Session {
             state.operation = Some(operation);
             state.tablebase.clear_position();
             state.game_lookup = matches!(operation, "play" | "auto");
-            state.error = None;
+            if !scanning {
+                state.error = None;
+            }
             state.download = None;
             self.cancelled.store(false, Ordering::Release);
             id = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -877,16 +910,22 @@ impl Session {
                 let mut state = lock(&session.state);
                 if session.generation.load(Ordering::Acquire) == id {
                     if let Err(error) = result {
+                        if scanning {
+                            state.turn_confirmed = false;
+                            state.recognition.failed(error.clone(), std::time::Instant::now());
+                            log::warn!(target:"recognition","Scan generation {id}, failure {}: {error}", state.recognition.failures());
+                        } else {
                         log::error!(target:"session","{operation} generation {id} failed: {error}");
                         state.status = error.clone();
                         state.error = Some(error);
+                        }
                     }
                 } else if state.status == "Stopping..."
-                    || (session.cancelled.load(Ordering::Acquire) && state.error.is_none())
                 {
                     state.status = "Stopped".into();
                 }
                 state.busy = false;
+                state.search_live = false;
                 log::info!(target:"session","{operation} generation {id} ended after {:?}: {}",started.elapsed(),state.status);
                 state.auto_mode = false;
                 if state.input_in_flight {
@@ -904,6 +943,9 @@ impl Session {
                 state.busy = false;
                 state.auto_mode = false;
                 state.operation = None;
+                if scanning {
+                    state.recognition.failed("Could not start board scan".into(), std::time::Instant::now());
+                }
                 Err(error.to_string())
             }
         }
@@ -989,15 +1031,15 @@ impl Session {
                     engine.initialize(&session.cancelled).map_err(|e|e.to_string())?;
                     Ok(engine)
                 };
-                let (engine, used_path)=match start(&path) {
-                    Ok(engine)=>(engine, path),
+                let (engine, used_path, fallback_reason)=match start(&path) {
+                    Ok(engine)=>(engine, path, None),
                     Err(error)=> {
                         if session.cancelled.load(Ordering::Acquire) { return Err("Engine setup cancelled".into()); }
                         match fallback.filter(|p|p!=&path) {
                             Some(fallback)=> {
                                 log::warn!(target:"setup","Optimized engine startup failed: {error}; trying {}",fallback.display());
                                 let engine = start(&fallback).map_err(|e|format!("Engine startup failed: {error}; baseline fallback: {e}"))?;
-                                (engine, fallback)
+                                (engine, fallback, Some(error))
                             },
                             None=>return Err(error),
                         }
@@ -1014,6 +1056,10 @@ impl Session {
                         Some("libstockfish.so") => Some("ARM64 baseline"),
                         _ => None,
                     };
+                    state.engine_executable = used_path.file_name().map(|name| name.to_string_lossy().into_owned());
+                    state.engine_fallback = fallback_reason.or_else(|| {
+                        (state.engine_variant == Some("ARM64 baseline")).then(|| "Optimized executable was not selected by the Android CPU check".into())
+                    });
                     state.ponder = PonderStatus::default();
                     state.startup_ms = engine.startup_ms;
                     *lock(&session.engine) = Some(engine);
@@ -1094,7 +1140,8 @@ impl Session {
         played(state, outcome)?;
         if state.game_result.is_some() {
             state.tablebase.clear_position();
-            state.history.finish(state.game_result);
+            let result = state.game_result;
+            state.history.finish(result);
             self.save(state);
         } else if state.authorized_game && state.history_valid && state.rule50_known {
             let live = state.engine_preferences.profile != "bullet";
@@ -1121,19 +1168,17 @@ impl Session {
                 state.input_in_flight = true;
                 state.status = "Playing move...".into();
             }
-            Progress::Analysis(depth, score) => {
-                state.status = format!("Processing... Depth {depth}/{target_depth}");
-                state.analysis = Some(Analysis {
-                    best_move: None,
-                    updated_fen: None,
-                    depth,
-                    score,
-                    stopped: false,
-                    metrics: Default::default(),
-                    ponder_move: None,
-                });
+            Progress::Analysis(analysis) => {
+                state.status = format!("Processing... Depth {}/{target_depth}", analysis.depth);
+                state.search_live = true;
+                state.ponder.active = false;
+                state.analysis = Some(analysis);
             }
-            Progress::Candidate(analysis) => state.analysis = Some(analysis),
+            Progress::Candidate(analysis) => {
+                state.search_live = false;
+                state.ponder.active = false;
+                state.analysis = Some(analysis);
+            }
             Progress::Observed(position) => {
                 state.tablebase.clear_position();
                 confirm(&mut state, position)?;
@@ -1141,6 +1186,9 @@ impl Session {
             Progress::Position(position) => {
                 self.invalidate_calibration(&mut state, position.geometry, position.source);
                 state.analysis = None;
+                state.search_sequence = state.search_sequence.wrapping_add(1);
+                state.search_identity = Some((id, position.fen.clone()));
+                state.search_live = false;
                 state.timing = None;
                 let live = state.engine_preferences.profile != "bullet";
                 if state.authorized_game && state.history_valid && state.rule50_known {
@@ -1400,6 +1448,9 @@ impl Session {
                         fen
                     }
                 };
+                state.search_sequence = state.search_sequence.wrapping_add(1);
+                state.search_identity = Some((id, fen.clone()));
+                state.search_live = false;
                 (fen, state.settings.depth, state.engine_preferences.clone())
             };
             let mut engine = lock(&session.engine);
@@ -1411,19 +1462,12 @@ impl Session {
                     .map_err(|e| e.to_string())?;
             }
             let result =
-                engine.get_best_move(depth, &fen, &session.cancelled, |depth, score_value| {
+                engine.get_best_move_with_info(depth, &fen, &session.cancelled, |analysis| {
                     let mut state = lock(&session.state);
                     if session.generation.load(Ordering::Acquire) == id {
-                        state.status = format!("Processing... Depth {depth}");
-                        state.analysis = Some(Analysis {
-                            best_move: None,
-                            updated_fen: None,
-                            score: score_value,
-                            depth,
-                            stopped: false,
-                            metrics: Default::default(),
-                            ponder_move: None,
-                        });
+                        state.status = format!("Processing... Depth {}", analysis.depth);
+                        state.search_live = true;
+                        state.analysis = Some(analysis.clone());
                     }
                 });
             match result {
@@ -1693,8 +1737,36 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
     #[test]
+    fn automatic_scan_worker_counts_each_failure_once_and_stop_preserves_pause() {
+        for cause in [
+            "No frame",
+            "Invalid geometry",
+            "Board is changing",
+            "Board not visible",
+            "Bad frame timestamp",
+        ] {
+            let session = Arc::new(Session::default());
+            lock(&session.state).capture_ready = true;
+            session
+                .launch("recognition_auto", move |_, _| Err(cause.into()))
+                .unwrap();
+            lock(&session.worker).take().unwrap().join().unwrap();
+            let snapshot = session.snapshot();
+            assert_eq!(snapshot["missed_scans"], 1);
+            assert_eq!(snapshot["recognition_status"], cause);
+            assert_eq!(snapshot["error"], Value::Null);
+            assert_eq!(snapshot["auto_scan_available"], false);
+            assert!(session.launch("recognition_auto", |_, _| Ok(())).is_err());
+            session.stop();
+            assert_eq!(session.snapshot()["recognition_paused"], true);
+            assert_eq!(session.snapshot()["missed_scans"], 1);
+        }
+    }
+
+    #[test]
     fn completed_recognition_reset_preserves_the_new_generation_status() {
         let session = Arc::new(Session::default());
+        lock(&session.state).capture_ready = true;
         session
             .launch("scan", |session, _| {
                 let mut state = lock(&session.state);

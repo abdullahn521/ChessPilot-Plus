@@ -2,8 +2,8 @@ use chesspilot_core::{board::Point, config::MoveMode};
 use chesspilot_runtime::{
     android::{rgba_frame, Bridge},
     controller::Automation,
-    desktop::{input::InputError, Capture},
-    vision::RgbFrame,
+    desktop::{capture_positions, input::InputError, Capture},
+    vision::{BoardReader, Predictor, RgbFrame},
 };
 use std::{
     sync::{
@@ -15,6 +15,70 @@ use std::{
 };
 const A: Point = Point { x: 20., y: 30. };
 const B: Point = Point { x: 60., y: 70. };
+struct NoDetection;
+impl Predictor for NoDetection {
+    fn predict(
+        &mut self,
+        _: &RgbFrame,
+    ) -> Result<Vec<chesspilot_core::detection::Detection>, String> {
+        Ok(vec![])
+    }
+}
+
+#[test]
+fn cached_observation_reproduces_duplicate_timestamp_in_the_capture_pipeline() {
+    let (bridge, _) = ready();
+    let (mut capture, _) = bridge.open().unwrap();
+    let mut reader = BoardReader::new(NoDetection);
+    let cancelled = AtomicBool::new(false);
+    let first = capture_positions(&mut capture, &mut reader, false, &cancelled).unwrap();
+    let second = capture_positions(&mut capture, &mut reader, false, &cancelled).unwrap();
+    // The general capture API may reuse a frame. Consensus must request fresh ones.
+    assert_eq!(first.captured_at, second.captured_at);
+}
+#[test]
+fn fresh_consensus_wait_excludes_cached_frames_and_cancels() {
+    let (bridge, epoch) = ready();
+    let (mut capture, _) = bridge.open().unwrap();
+    let cancel = AtomicBool::new(false);
+    let cached = capture.capture().unwrap().identity.unwrap();
+    let (new, later) = thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..2 {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !bridge.take_frame_request(epoch) {
+                    assert!(Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(1));
+                }
+                bridge
+                    .frame(
+                        epoch,
+                        RgbFrame::new(100, 100, vec![0; 30_000]).unwrap(),
+                        Duration::ZERO,
+                    )
+                    .unwrap();
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let first = capture.capture_fresh(None, deadline, &cancel).unwrap();
+        let second = capture
+            .capture_fresh(first.identity, deadline, &cancel)
+            .unwrap();
+        (first, second)
+    });
+    assert_ne!(new.identity, Some(cached));
+    assert!(later.captured_at > new.captured_at);
+    assert_ne!(later.identity, new.identity);
+    cancel.store(true, Ordering::Release);
+    assert!(capture
+        .capture_fresh(
+            later.identity,
+            Instant::now() + Duration::from_secs(2),
+            &cancel
+        )
+        .is_err());
+}
+
 fn ready() -> (Arc<Bridge>, u64) {
     let bridge = Arc::new(Bridge::default());
     bridge.input_connected(true);

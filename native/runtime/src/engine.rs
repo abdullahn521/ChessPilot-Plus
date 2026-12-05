@@ -436,6 +436,18 @@ impl EngineService {
         cancelled: &AtomicBool,
         mut progress: impl FnMut(u32, Option<Score>),
     ) -> io::Result<Analysis> {
+        self.get_best_move_with_info(depth, fen, cancelled, |analysis| {
+            progress(analysis.depth, analysis.score);
+        })
+    }
+
+    pub fn get_best_move_with_info(
+        &mut self,
+        depth: u32,
+        fen: &str,
+        cancelled: &AtomicBool,
+        mut progress: impl FnMut(&Analysis),
+    ) -> io::Result<Analysis> {
         validate_fen(fen)?;
         if !(1..=128).contains(&depth) {
             return Err(invalid("Analysis depth must be between 1 and 128"));
@@ -748,7 +760,7 @@ impl EngineProcess {
         depth: u32,
         fen: &str,
         cancelled: &AtomicBool,
-        progress: &mut impl FnMut(u32, Option<Score>),
+        progress: &mut impl FnMut(&Analysis),
         timeouts: Timeouts,
     ) -> io::Result<Analysis> {
         if !ponder_hit {
@@ -784,6 +796,7 @@ impl EngineProcess {
             },
             ponder_move: None,
         };
+        let mut last_report = None;
         loop {
             let now = Instant::now();
             let reason = if cancelled.load(Ordering::Acquire) {
@@ -815,7 +828,9 @@ impl EngineProcess {
             };
             let parts: Vec<_> = line.split_whitespace().collect();
             if parts.first() == Some(&"info") {
-                if parts.windows(2).any(|p| p[0] == "multipv" && p[1] != "1") {
+                if parts.get(1) == Some(&"string")
+                    || parts.windows(2).any(|p| p[0] == "multipv" && p[1] != "1")
+                {
                     continue;
                 }
                 stability.observe(&parts);
@@ -826,7 +841,14 @@ impl EngineProcess {
                     analysis.score = Some(score)
                 }
                 analysis.metrics.update(&parts);
-                progress(analysis.depth, analysis.score);
+                let now = Instant::now();
+                if analysis.depth > 0
+                    && last_report.is_none_or(|last| now - last >= Duration::from_millis(65))
+                {
+                    analysis.metrics.elapsed_ms = milliseconds(now - started);
+                    progress(&analysis);
+                    last_report = Some(now);
+                }
             }
             if parts.first() == Some(&"bestmove") {
                 let value = *parts

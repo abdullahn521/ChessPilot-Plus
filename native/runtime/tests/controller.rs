@@ -107,10 +107,14 @@ impl Analyzer for Engine {
         depth: u32,
         fen: &str,
         cancelled: &AtomicBool,
-        progress: &mut dyn FnMut(u32, Option<Score>),
+        progress: &mut dyn FnMut(&Analysis),
     ) -> Result<Analysis, String> {
         self.fen = fen.into();
-        progress(depth, Some(Score::Centipawns(30)));
+        if let Ok(analysis) = &self.result {
+            let mut info = analysis.clone();
+            info.depth = depth;
+            progress(&info);
+        }
         if self.stop {
             cancelled.store(true, Ordering::Release);
         }
@@ -210,7 +214,7 @@ impl Analyzer for HistoryEngine {
         _: u32,
         fen: &str,
         _: &AtomicBool,
-        _: &mut dyn FnMut(u32, Option<Score>),
+        _: &mut dyn FnMut(&Analysis),
     ) -> Result<Analysis, String> {
         assert_eq!(fen, self.expected_input);
         self.analyzed += 1;
@@ -1207,6 +1211,7 @@ fn promotion_menu(color: Color) -> RawObservation {
         source: observation(START).source,
         captured_at: Instant::now(),
         inference_count: 1,
+        identity: None,
     }
 }
 #[test]
@@ -1357,6 +1362,7 @@ fn auto_queen_needs_no_menu_tap_and_never_confirms_an_underpromotion() {
             source: observation(before).source,
             captured_at: Instant::now(),
             inference_count: 1,
+            identity: None,
         }));
         let expected = if wanted == 'q' {
             queen

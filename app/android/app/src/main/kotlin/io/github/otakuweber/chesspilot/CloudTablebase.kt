@@ -13,8 +13,9 @@ internal object CloudTablebase {
     private val running = AtomicBoolean(false)
 
     fun poll() {
+        val session = PilotRuntime.sessionId() ?: return
         if (!running.compareAndSet(false, true)) return
-        val job = runCatching { PilotRuntime.command("tablebase_take").optJSONObject("job") }.getOrNull()
+        val job = runCatching { PilotRuntime.commandFor(session, "tablebase_take")?.optJSONObject("job") }.getOrNull()
         if (job == null) {
             running.set(false)
             return
@@ -60,7 +61,7 @@ internal object CloudTablebase {
                 // Independent local search is the fallback for network and format failures.
             } finally {
                 runCatching {
-                    PilotRuntime.command("tablebase_complete", JSONObject().put("token", job.getLong("token"))
+                    PilotRuntime.commandFor(session, "tablebase_complete", JSONObject().put("token", job.getLong("token"))
                         .put("status", status).put("response", result))
                 }
                 running.set(false)

@@ -47,6 +47,7 @@ class ProjectionService : Service() {
         override fun onReceive(context: Context, intent: Intent) { end("Display locked or switched off; restart capture") }
     }
     private var lastFrame = 0L
+    private var lastImageTimestamp = Long.MIN_VALUE
     private val refresh = object : Runnable {
         override fun run() {
             if (closing.get()) return
@@ -110,11 +111,11 @@ class ProjectionService : Service() {
                 if (projection == null) { stopSelf(); return START_NOT_STICKY }
                 try {
                     when (intent.action) {
-                        STOP -> PilotRuntime.command("stop")
-                        PLAY -> PilotRuntime.command("play")
+                        STOP -> PilotRuntime.action("stop")
+                        PLAY -> PilotRuntime.action("play")
                         AUTO -> {
                             val state = PilotRuntime.command("status").getJSONObject("state")
-                            PilotRuntime.command("set_auto", JSONObject().put("enabled", !state.getBoolean("auto_mode")))
+                            PilotRuntime.action("set_auto", JSONObject().put("enabled", !state.getBoolean("auto_mode")))
                         }
                     }
                 } catch (error: Exception) { PilotRuntime.platformError = error.message }
@@ -177,6 +178,7 @@ class ProjectionService : Service() {
     }
     private fun forwardFrame(image: Image) {
         val now = System.nanoTime()
+        if (image.timestamp <= lastImageTimestamp) return
         if (now - lastFrame < 100_000_000) return
         lastFrame = now
         check(geometryMatches()) { "Display geometry changed" }
@@ -187,18 +189,19 @@ class ProjectionService : Service() {
         val plane = image.planes.single()
         val age = (now - image.timestamp) / 1_000_000
         check(age in 0..3000) { "Capture timestamp is stale or incompatible" }
+        lastImageTimestamp = image.timestamp
         PlatformBridge.frame(epoch, plane.buffer.slice(), image.width, image.height, plane.rowStride, plane.pixelStride, age)
     }
     private fun end(reason: String) {
         if (!closing.compareAndSet(false, true)) return
-        PilotRuntime.stopCapture(reason)
+        PilotRuntime.stopCapture(reason, epoch)
         main.post { stopSelf() }
     }
     override fun onDestroy() {
         closing.set(true)
         if (current === this) current = null
         frames.removeCallbacks(refresh)
-        if (epoch != 0L && epoch == PilotRuntime.captureEpoch) PilotRuntime.stopCapture("Screen sharing ended")
+        if (epoch != 0L && epoch == PilotRuntime.captureEpoch) PilotRuntime.stopCapture("Screen sharing ended", epoch)
         displays.unregisterDisplayListener(listener)
         unregisterReceiver(screenOff)
         display?.release()

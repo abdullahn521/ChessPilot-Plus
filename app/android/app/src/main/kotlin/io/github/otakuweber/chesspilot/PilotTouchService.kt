@@ -15,7 +15,8 @@ class PilotTouchService : AccessibilityService() {
     private var overlay: PhoneOverlay? = null
     private var lastSnapshot = 0L
     private var lastScan = 0L
-    private var manualScanPending = false
+    private val delayedScanToken = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var manualScanPending = false
     private val poll = object : Runnable {
         override fun run() {
             if (current !== this@PilotTouchService) return
@@ -28,12 +29,12 @@ class PilotTouchService : AccessibilityService() {
                         val state = PilotRuntime.command("status").getJSONObject("state")
                         overlay?.update(state)
                         if (state.optJSONObject("tablebase")?.optBoolean("enabled") == true) CloudTablebase.poll()
-                        val scanDelay = recognitionDelay(state.optInt("missed_scans"))
-                        if (!manualScanPending && state.optBoolean("auto_recognition", true) &&
-                            !state.optBoolean("busy") && state.optBoolean("capture_ready") &&
-                            state.optBoolean("authorized_game") &&
-                            scanDelay != null && now - lastScan >= scanDelay) {
-                            runCatching { PilotRuntime.command("scan_board") }
+                        val userActionPending = PilotRuntime.drainPending(state)
+                        if (!userActionPending && !manualScanPending &&
+                            overlay?.inputReady() == true && state.optBoolean("auto_scan_available") &&
+                            now - lastScan >= 3_000) {
+                            runCatching { PilotRuntime.command("auto_scan") }
+                                .onFailure { android.util.Log.d("PlyNova", "Automatic scan deferred: ${it.message}") }
                             lastScan = now
                         }
                         lastSnapshot=now
@@ -60,17 +61,30 @@ class PilotTouchService : AccessibilityService() {
         handler.removeCallbacks(poll)
         handler.post(poll)
     }
+    fun cancelDelayedScan() {
+        delayedScanToken.incrementAndGet()
+        manualScanPending = false
+    }
+
     fun requestBoardScan(calibrate: Boolean) {
         check(!manualScanPending) { "A board scan is already pending" }
         val epoch = PilotRuntime.captureEpoch
         check(epoch != 0L) { "Start sharing a permitted board first" }
+        val session = checkNotNull(PilotRuntime.sessionId())
+        val state = PilotRuntime.command("status").getJSONObject("state")
+        val generation = state.getLong("generation")
+        val token = delayedScanToken.incrementAndGet()
         manualScanPending = true
         handler.postDelayed({
+            if (token != delayedScanToken.get()) return@postDelayed
             manualScanPending = false
-            if (current === this && epoch == PilotRuntime.captureEpoch &&
-                !PilotRuntime.dashboardVisible && overlay?.inputReady() == true) {
+            if (current === this && session == PilotRuntime.sessionId() &&
+                epoch == PilotRuntime.captureEpoch && !PilotRuntime.dashboardVisible &&
+                overlay?.inputReady() == true) {
+                val latest = PilotRuntime.commandFor(session, "status")?.getJSONObject("state")
+                if (latest?.getLong("generation") != generation) return@postDelayed
                 lastScan = android.os.SystemClock.uptimeMillis()
-                runCatching { PilotRuntime.command(if (calibrate) "calibrate_board" else "scan_board") }
+                runCatching { PilotRuntime.action(if (calibrate) "calibrate_board" else "scan_board") }
                     .onFailure { android.widget.Toast.makeText(this, it.message, android.widget.Toast.LENGTH_SHORT).show() }
             }
         }, 550)
@@ -125,12 +139,13 @@ class PilotTouchService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onConfigurationChanged(configuration: android.content.res.Configuration) {
         super.onConfigurationChanged(configuration)
-        if(PilotRuntime.captureEpoch!=0L) PilotRuntime.command("stop")
+        if(PilotRuntime.captureEpoch!=0L) PilotRuntime.action("stop")
         overlay?.close();overlay=null
     }
     override fun onInterrupt() { PilotRuntime.stopCapture("Accessibility service interrupted") }
     override fun onDestroy() {
         handler.removeCallbacks(poll)
+        cancelDelayedScan()
         overlay?.close();overlay=null
         android.util.Log.i("ChessPilotTouch", "Destroyed ${System.identityHashCode(this)}; owner=${current === this}")
         if (current === this) {

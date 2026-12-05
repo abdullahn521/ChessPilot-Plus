@@ -116,7 +116,7 @@ pub trait Analyzer {
         depth: u32,
         fen: &str,
         cancelled: &AtomicBool,
-        progress: &mut dyn FnMut(u32, Option<Score>),
+        progress: &mut dyn FnMut(&Analysis),
     ) -> Result<Analysis, String>;
     fn reconcile_reply(
         &mut self,
@@ -141,9 +141,9 @@ impl Analyzer for EngineService {
         depth: u32,
         fen: &str,
         cancelled: &AtomicBool,
-        progress: &mut dyn FnMut(u32, Option<Score>),
+        progress: &mut dyn FnMut(&Analysis),
     ) -> Result<Analysis, String> {
-        self.get_best_move(depth, fen, cancelled, progress)
+        self.get_best_move_with_info(depth, fen, cancelled, progress)
             .map_err(|e| e.to_string())
     }
 }
@@ -238,7 +238,7 @@ impl From<InputError> for PlayError {
 pub enum Progress {
     Ponder(crate::engine::PonderStatus),
     Status(&'static str),
-    Analysis(u32, Option<Score>),
+    Analysis(Analysis),
     Candidate(Analysis),
     Observed(KnownPosition),
     Position(KnownPosition),
@@ -798,8 +798,8 @@ pub fn play_position(
     };
     check(cancelled)?;
     let analysis = engine
-        .analyze(settings.depth, &fen, cancelled, &mut |depth, score| {
-            progress(Progress::Analysis(depth, score))
+        .analyze(settings.depth, &fen, cancelled, &mut |analysis| {
+            progress(Progress::Analysis(analysis.clone()))
         })
         .map_err(PlayError::Engine)?;
     check(cancelled)?;

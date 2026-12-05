@@ -31,6 +31,10 @@ class MainActivity : FlutterActivity() {
                             }
                         },"ChessPilot setup").start()
                     }
+                    "sessionRequest" -> {
+                        val request = org.json.JSONObject(call.arguments as String)
+                        result.success(PilotRuntime.requestFor(request.getLong("session"), request.getString("command"), request))
+                    }
                     "status" -> {
                         if (PilotRuntime.dashboardVisible) CloudTablebase.poll()
                         result.success(PilotRuntime.status())
@@ -41,7 +45,7 @@ class MainActivity : FlutterActivity() {
                         val details=reply.getJSONObject("result")
                         val folder=java.io.File(cacheDir,"diagnostics").apply{mkdirs()}
                         val file=java.io.File(folder,"chesspilot-diagnostics.txt")
-                        file.writeText("PlyNova diagnostics\n${details.getJSONObject("system").toString(2)}\nFile logging: ${details.optString("write_error")}\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
+                        file.writeText("PlyNova diagnostics\n${details.getJSONObject("system").toString(2)}\nFile logging: ${if (details.isNull("write_error")) "Active" else details.optString("write_error")}\nDropped file records: ${details.optLong("dropped_records")}\n\n${details.optString("tail")}")
                         val uri=androidx.core.content.FileProvider.getUriForFile(this,"$packageName.diagnostics",file)
                         val send=Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -110,9 +114,10 @@ class MainActivity : FlutterActivity() {
     }
     private fun shareGame(id: Long, result: MethodChannel.Result) {
         val context = applicationContext
+        val session = checkNotNull(PilotRuntime.sessionId())
         Thread({
             val prepared = runCatching {
-                val pgn = PilotRuntime.command("game", org.json.JSONObject().put("id", id)).getString("pgn")
+                val pgn = checkNotNull(PilotRuntime.commandFor(session, "game", org.json.JSONObject().put("id", id))).getString("pgn")
                 check(pgn.length <= 200_000) { "Saved game is too large to export" }
                 val folder = java.io.File(context.cacheDir, "pgn-exports").apply { mkdirs() }
                 val cutoff = System.currentTimeMillis() - 86_400_000

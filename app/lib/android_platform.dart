@@ -9,6 +9,16 @@ class AndroidPlatform {
   Future<Map<String, dynamic>> status() async => Map<String, dynamic>.from(
     (await channel.invokeMapMethod<String, dynamic>('status'))!,
   );
+  Future<Map<String, dynamic>?> request(Map<String, dynamic> values) async {
+    final response = await channel.invokeMethod<String>(
+      'sessionRequest',
+      jsonEncode(values),
+    );
+    return response == null
+        ? null
+        : jsonDecode(response) as Map<String, dynamic>;
+  }
+
   Future<void> action(String name, [Object? arguments]) =>
       channel.invokeMethod<void>(name, arguments);
 }

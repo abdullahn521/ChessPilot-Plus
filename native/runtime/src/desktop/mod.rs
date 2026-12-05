@@ -61,6 +61,14 @@ pub struct CapturedFrame {
     pub image: RgbFrame,
     pub bounds: CaptureBounds,
     pub captured_at: Instant,
+    pub identity: Option<FrameIdentity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameIdentity {
+    pub epoch: u64,
+    pub revision: u64,
+    pub sequence: u64,
 }
 impl CapturedFrame {
     pub fn new(image: RgbFrame, x: i32, y: i32) -> Self {
@@ -74,11 +82,23 @@ impl CapturedFrame {
             image,
             bounds,
             captured_at: Instant::now(),
+            identity: None,
         }
     }
 }
 pub trait Capture {
     fn capture(&mut self) -> Result<CapturedFrame, String>;
+    fn capture_fresh(
+        &mut self,
+        _previous: Option<FrameIdentity>,
+        _deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<CapturedFrame, String> {
+        if cancelled.load(Ordering::Acquire) {
+            return Err("Board capture cancelled".into());
+        }
+        self.capture()
+    }
     fn validate_board(&self, _geometry: BoardGeometry) -> Result<(), String> {
         Ok(())
     }
@@ -95,6 +115,7 @@ pub struct RawObservation {
     pub source: CaptureBounds,
     pub captured_at: Instant,
     pub inference_count: usize,
+    pub identity: Option<FrameIdentity>,
 }
 pub fn capture_positions(
     capture: &mut impl Capture,
@@ -105,7 +126,14 @@ pub fn capture_positions(
     if cancelled.load(Ordering::Acquire) {
         return Err("Board capture cancelled".into());
     }
-    let frame = capture.capture()?;
+    detect_frame(capture.capture()?, reader, refined, cancelled)
+}
+pub(crate) fn detect_frame(
+    frame: CapturedFrame,
+    reader: &mut BoardReader<impl Predictor>,
+    refined: bool,
+    cancelled: &AtomicBool,
+) -> Result<RawObservation, String> {
     if frame.bounds.width != frame.image.width() || frame.bounds.height != frame.image.height() {
         return Err("Capture dimensions changed without updating coordinate metadata".into());
     }
@@ -117,6 +145,7 @@ pub fn capture_positions(
         source: frame.bounds,
         captured_at: frame.captured_at,
         inference_count: reader.inference_count,
+        identity: frame.identity,
     })
 }
 pub fn observe(

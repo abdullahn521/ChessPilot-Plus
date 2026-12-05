@@ -33,6 +33,20 @@ struct Game {
 }
 
 impl History {
+    pub fn recent_moves(&self) -> Vec<Value> {
+        let Some(game) = &self.current else {
+            return vec![];
+        };
+        let start = game.plies.len().saturating_sub(3);
+        game.plies[start..].iter().enumerate().map(|(index, ply)| {
+            let before = if start + index == 0 { Some(game.initial.as_str()) }
+                else { game.plies[start + index - 1]["fen"].as_str() };
+            json!({"san": ply["san"], "uci": ply["uci"],
+                "number":before.and_then(|fen|fen.split_ascii_whitespace().nth(5)).and_then(|n|n.parse::<u32>().ok()),
+                "side":before.and_then(|fen|fen.split_ascii_whitespace().nth(1))})
+        }).collect()
+    }
+
     pub fn restore(&mut self, data: &Value) {
         self.completed = data
             .as_array()

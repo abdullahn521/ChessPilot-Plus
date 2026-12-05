@@ -21,6 +21,7 @@ pub fn request(value: Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or("Missing command")?;
     match command {
+        "system" => return Ok(crate::cpu::system_info()),
         "configure_diagnostics" => {
             let directory = value
                 .get("log_dir")
@@ -101,7 +102,7 @@ pub fn request(value: Value) -> Result<Value, String> {
         .get(&id)
         .cloned()
         .ok_or("Session is closed or unknown")?;
-    if command != "status" {
+    if !matches!(command, "status" | "tablebase_take") {
         log::debug!(target:"session","Session {id}: {command}");
     }
     match command {
@@ -122,8 +123,12 @@ pub fn request(value: Value) -> Result<Value, String> {
         "configure" => session.configure(&value)?,
         "new_game" => session.new_game(&value)?,
         "authorize_game" => session.authorize_game()?,
-        "scan_board" => session.scan_board(false)?,
-        "calibrate_board" => session.scan_board(true)?,
+        "scan_board" => session.scan_board(crate::recognition::ScanMode::Manual)?,
+        "auto_scan" => session.scan_board(crate::recognition::ScanMode::Auto)?,
+        "calibrate_board" => session.scan_board(crate::recognition::ScanMode::Calibrate)?,
+        "confirm_turn" => session.scan_board(crate::recognition::ScanMode::ConfirmTurn)?,
+        "confirm_restart" => session.scan_board(crate::recognition::ScanMode::ConfirmRestart)?,
+        "dismiss_restart" => session.dismiss_restart()?,
         "clear_calibration" => session.clear_calibration()?,
         "benchmark_engine" => {
             session.benchmark_engine(value["compare_threads"].as_bool().unwrap_or(false))?

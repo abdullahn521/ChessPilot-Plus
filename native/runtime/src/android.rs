@@ -1,7 +1,7 @@
 //! MediaProjection frames and callback-confirmed accessibility gestures; no JVM pointers escape JNI.
 use crate::{
     controller::Automation,
-    desktop::{input::InputError, Capture, CapturedFrame},
+    desktop::{input::InputError, Capture, CapturedFrame, FrameIdentity},
     vision::RgbFrame,
 };
 use chesspilot_core::{
@@ -99,6 +99,7 @@ pub fn rgba_frame(
 struct Frame {
     image: RgbFrame,
     at: Instant,
+    sequence: u64,
 }
 struct Action {
     id: u64,
@@ -116,6 +117,7 @@ struct State {
     size: Option<(usize, usize)>,
     input: bool,
     frame: Option<Arc<Frame>>,
+    frame_sequence: u64,
     next_action: u64,
     action: Option<Action>,
     cancellations: u64,
@@ -135,6 +137,12 @@ pub fn bridge() -> &'static Arc<Bridge> {
     BRIDGE.get_or_init(|| Arc::new(Bridge::default()))
 }
 impl Bridge {
+    pub fn capture_identity(&self) -> Option<(u64, u64)> {
+        let s = self.state.lock().ok()?;
+        Self::check(&s, s.epoch).ok()?;
+        Some((s.epoch, s.overlay_revision))
+    }
+
     pub fn reset_game(&self) -> Result<(), String> {
         let mut state = self
             .state
@@ -221,7 +229,15 @@ impl Bridge {
         for rect in s.overlay.into_iter().flatten() {
             image.mask(rect.map(|n| n as usize), 45)?;
         }
-        s.frame = Some(Arc::new(Frame { image, at }));
+        s.frame_sequence = s
+            .frame_sequence
+            .checked_add(1)
+            .ok_or("Capture sequence exhausted")?;
+        s.frame = Some(Arc::new(Frame {
+            image,
+            at,
+            sequence: s.frame_sequence,
+        }));
         s.frame_requested = false;
         self.changed.notify_all();
         Ok(())
@@ -517,17 +533,63 @@ impl Capture for AndroidCapture {
         Ok(())
     }
     fn capture(&mut self) -> Result<CapturedFrame, String> {
-        let deadline = Instant::now() + DEADLINE;
+        self.wait_frame(None, None, Instant::now() + DEADLINE)
+    }
+    fn capture_fresh(
+        &mut self,
+        previous: Option<FrameIdentity>,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<CapturedFrame, String> {
+        self.wait_frame(previous, Some(cancelled), deadline)
+    }
+}
+impl AndroidCapture {
+    fn wait_frame(
+        &self,
+        previous: Option<FrameIdentity>,
+        cancelled: Option<&AtomicBool>,
+        deadline: Instant,
+    ) -> Result<CapturedFrame, String> {
         let mut s = self
             .bridge
             .state
             .lock()
             .map_err(|_| "Android bridge unavailable")?;
+        let minimum = previous
+            .map(|frame| frame.sequence)
+            .or_else(|| cancelled.map(|_| s.frame_sequence));
+        let revision = previous
+            .map(|frame| frame.revision)
+            .unwrap_or(s.overlay_revision);
+        let mut next_request = Instant::now();
         loop {
             Bridge::check(&s, self.epoch)?;
+            if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                return Err("Board capture cancelled".into());
+            }
+            if cancelled.is_some()
+                && (s.overlay_revision != revision
+                    || previous.is_some_and(|frame| frame.epoch != s.epoch))
+            {
+                return Err("Overlay or capture changed while scanning".into());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err("No fresh Android capture frame received".into());
+            }
             if let Some(frame) = &s.frame {
-                if frame.at.elapsed() <= Duration::from_millis(500) {
+                if frame.at.elapsed() <= Duration::from_millis(500)
+                    && minimum.is_none_or(|id| frame.sequence > id)
+                {
                     self.revision.store(s.overlay_revision, Ordering::Release);
+                    let identity = FrameIdentity {
+                        epoch: s.epoch,
+                        revision: s.overlay_revision,
+                        sequence: frame.sequence,
+                    };
+                    let frame = frame.clone();
+                    drop(s);
                     let image = RgbFrame::new(
                         frame.image.width(),
                         frame.image.height(),
@@ -535,17 +597,21 @@ impl Capture for AndroidCapture {
                     )?;
                     let mut captured = CapturedFrame::new(image, 0, 0);
                     captured.captured_at = frame.at;
+                    captured.identity = Some(identity);
                     return Ok(captured);
                 }
             }
-            s.frame_requested = true;
-            if Instant::now() >= deadline {
-                return Err("No Android capture frame received".into());
+            if now >= next_request {
+                s.frame_requested = true;
+                next_request = now + Duration::from_millis(250);
             }
             s = self
                 .bridge
                 .changed
-                .wait_timeout(s, Duration::from_millis(20))
+                .wait_timeout(
+                    s,
+                    Duration::from_millis(20).min(deadline.saturating_duration_since(now)),
+                )
                 .map_err(|_| "Android bridge unavailable")?
                 .0;
         }

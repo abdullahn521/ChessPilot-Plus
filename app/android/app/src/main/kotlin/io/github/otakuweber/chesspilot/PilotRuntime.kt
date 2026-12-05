@@ -10,9 +10,84 @@ object PilotRuntime {
     @Volatile private var closing = false
     @Volatile var captureEpoch = 0L
     @Volatile var platformError: String? = null
+    @Volatile private var loggingError: String? = null
     @Volatile var dashboardVisible = false
     @Volatile var enginePanelRequest = 0
     private var initialization = JSONObject()
+    private var pending: PendingCommand? = null
+
+    internal data class BoardIdentity(val generation: Long, val capture: String, val position: String) {
+        companion object {
+            fun from(state: JSONObject): BoardIdentity? {
+                val capture = state.optJSONObject("capture_identity") ?: return null
+                return BoardIdentity(state.getLong("generation"), capture.toString(), state.optString("confirmed_fen", ""))
+            }
+        }
+    }
+
+    private data class PendingCommand(val session: Long, val identity: BoardIdentity, val name: String, val values: JSONObject)
+
+    @Synchronized internal fun sessionId(): Long? = session.takeUnless { closing }
+
+    @Synchronized internal fun commandFor(id: Long, name: String, values: JSONObject = JSONObject()): JSONObject? {
+        if (closing || session != id) return null
+        return command(name, values)
+    }
+
+    @Synchronized internal fun requestFor(id: Long, name: String, values: JSONObject): String? {
+        if (closing || session != id) return null
+        check(name !in setOf("open", "close", "authorize_game", "auto_scan", "capture_lost",
+            "configure_diagnostics", "overlay_surfaces")) { "Android owns this session action" }
+        return action(name, values).toString()
+    }
+
+    @Synchronized fun action(name: String, values: JSONObject = JSONObject()): JSONObject {
+        val id = checkNotNull(sessionId()) { "Open PlyNova before issuing commands" }
+        if (name == "stop" || name == "set_auto" && !values.optBoolean("enabled")) {
+            clearQueuedActions()
+            return command("stop")
+        }
+        if (name in setOf("play", "set_auto", "new_game", "scan_board", "calibrate_board",
+                "confirm_turn", "confirm_restart", "dismiss_restart")) {
+            PilotTouchService.current?.cancelDelayedScan()
+            val state = command("status").getJSONObject("state")
+            if (state.optString("operation") == "recognition_auto") {
+                val stopped = command("stop")
+                val identity = BoardIdentity.from(stopped.getJSONObject("state"))
+                    ?: error("Screen sharing ended")
+                pending = PendingCommand(id, identity, name, JSONObject(values.toString()))
+                return stopped
+            }
+            val queue = pending
+            if (queue != null && state.optBoolean("busy")) {
+                if (queue.identity != BoardIdentity.from(state)) {
+                    pending = null
+                    error("Board changed; try the action again")
+                }
+                pending = PendingCommand(id, queue.identity, name, JSONObject(values.toString()))
+                return JSONObject().put("state", state)
+            }
+            pending = null
+        }
+        return command(name, values)
+    }
+
+    @Synchronized internal fun drainPending(state: JSONObject): Boolean {
+        val work = pending ?: return false
+        if (state.optBoolean("busy")) return true
+        pending = null
+        if (work.session == sessionId() && work.identity == BoardIdentity.from(state) &&
+            state.optBoolean("capture_ready") && state.optBoolean("authorized_game")) {
+            runCatching { command(work.name, work.values) }
+                .onFailure { android.util.Log.w("PlyNova", "Queued ${work.name}: ${it.message}") }
+        }
+        return true
+    }
+
+    private fun clearQueuedActions() {
+        pending = null
+        PilotTouchService.current?.cancelDelayedScan()
+    }
 
     @Synchronized fun connect(context: Context): String {
         check(!closing) { "PlyNova is stopping. Open it again in a moment." }
@@ -20,7 +95,7 @@ object PilotRuntime {
             // App-private storage is provided explicitly; Android has no desktop HOME/XDG root.
             val logging=JSONObject(PlatformBridge.request(JSONObject().put("command","configure_diagnostics")
                 .put("log_dir",File(context.filesDir,"logs").absolutePath).toString()))
-            if(!logging.optBoolean("ok")) platformError="File logging unavailable: ${logging.optString("error") }"
+            loggingError = if (logging.optBoolean("ok")) null else logging.optString("error")
             val directory = File(context.filesDir, "native").apply { mkdirs() }
             installPackagedAsset(File(directory,"nn-1a298aa575a0.nnue"),"1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2") {
                 context.assets.open("networks/nn-1a298aa575a0.nnue")
@@ -34,7 +109,7 @@ object PilotRuntime {
                 throw IllegalStateException(platformError, error)
             }
             val native = context.applicationInfo.nativeLibraryDir
-            val features=logging.optJSONObject("result")?.optJSONObject("system")?.optJSONArray("cpu_features")
+            val features=envelope(JSONObject().put("command", "system")).optJSONArray("cpu_features")
             val dotprod=features!=null && (0 until features.length()).any { features.optString(it)=="dotprod" }
             val engine=if(dotprod) "libstockfish_dotprod.so" else "libstockfish.so"
             val config = File(context.filesDir, "engine_config.txt")
@@ -73,11 +148,14 @@ object PilotRuntime {
         val copy = synchronized(this) { JSONObject(initialization.toString()) }
         command("initialize_capture", copy)
     }
-    fun dashboard(visible: Boolean) {
+    @Synchronized fun dashboard(visible: Boolean) {
         dashboardVisible=visible
-        if (visible && !closing && captureEpoch!=0L && session!=null) command("stop")
+        if (visible && !closing && captureEpoch!=0L && session!=null &&
+            command("status").getJSONObject("state").optBoolean("busy")) action("stop")
     }
-    @Synchronized fun stopCapture(reason: String) {
+    @Synchronized fun stopCapture(reason: String, expectedEpoch: Long? = null) {
+        if (expectedEpoch != null && expectedEpoch != captureEpoch) return
+        clearQueuedActions()
         val epoch = captureEpoch
         captureEpoch = 0
         if (epoch != 0L) PlatformBridge.invalidate(epoch, reason)
@@ -96,9 +174,11 @@ object PilotRuntime {
                 if (id != null) envelope(JSONObject().put("command", "close").put("session", id))
                 synchronized(this) { initialization = JSONObject() }
             }.exceptionOrNull()
-            if (error != null) synchronized(this) { session = id }
-            closing = false
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                synchronized(this) {
+                    if (error != null) session = id
+                    closing = false
+                }
                 if (error != null) {
                     platformError = "Could not stop PlyNova: ${error.message}"
                     done(platformError)
@@ -113,6 +193,7 @@ object PilotRuntime {
         "touch" to (PilotTouchService.current != null),
         "capture" to (captureEpoch != 0L),
         "error" to platformError,
+        "logging_error" to loggingError,
         "engine_panel_request" to enginePanelRequest,
     )
 }

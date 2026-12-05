@@ -44,15 +44,17 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
   ];
 
   void _go(int next) {
-    setState(() {
-      section = next;
-      if (next == 2) _readHistory();
-    });
+    setState(() => section = next);
+    if (next == 2) _readHistory();
   }
 
-  void _readHistory() {
-    final data = pilot.read('history')?['games'] as List?;
-    games = data?.whereType<Map<String, dynamic>>().toList() ?? [];
+  Future<void> _readHistory() async {
+    final result = await pilot.read('history');
+    if (!mounted || result == null) return;
+    final data = result['games'] as List?;
+    setState(
+      () => games = data?.whereType<Map<String, dynamic>>().toList() ?? [],
+    );
   }
 
   @override
@@ -503,10 +505,14 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   '${_gameDate(item)} · ${item['length']} plies · ${item['profile']} · ${item['result']}',
                 ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => setState(() {
-                  review = pilot.read('game', {'id': item['id']});
-                  selectedMove = 0;
-                }),
+                onTap: () async {
+                  final result = await pilot.read('game', {'id': item['id']});
+                  if (!mounted || section != 2 || result == null) return;
+                  setState(() {
+                    review = result;
+                    selectedMove = 0;
+                  });
+                },
               ),
             ),
           ),

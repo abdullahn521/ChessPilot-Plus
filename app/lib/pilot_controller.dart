@@ -15,6 +15,7 @@ class PilotController extends ChangeNotifier {
   Map<String, dynamic> _resources = {};
   bool _connecting = false;
   bool _refreshingPlatform = false;
+  bool _statusPending = false;
   bool _captureAttempted = false;
   NativeClient? _client;
   int? _session;
@@ -53,7 +54,7 @@ class PilotController extends ChangeNotifier {
     try {
       final connected = await android!.connect();
       if (_disposed) return;
-      _client = client ?? NativeClient.discover();
+      _client = client;
       _session = connected['session'] as int;
       state = connected['state'] as Map<String, dynamic>;
       _resources = connected['resources'] as Map<String, dynamic>;
@@ -102,12 +103,13 @@ class PilotController extends ChangeNotifier {
 
   Future<void> platformAction(String name, [Object? arguments]) async {
     try {
-      if (name == 'exit') command('stop');
-      await android!.action(name, arguments);
       if (name == 'exit') {
         _timer?.cancel();
         _timer = null;
-      } else if (!_disposed) {
+        _session = null;
+      }
+      await android!.action(name, arguments);
+      if (name != 'exit' && !_disposed) {
         await refreshPlatform();
       }
     } catch (e) {
@@ -139,17 +141,19 @@ class PilotController extends ChangeNotifier {
     );
   }
 
-  Map<String, dynamic>? read(
+  Future<Map<String, dynamic>?> read(
     String name, [
     Map<String, dynamic> values = const {},
-  ]) {
+  ]) async {
     if (_disposed || _session == null || _closing != null) return null;
     try {
-      return _client!.request({
-        ...values,
-        'command': name,
-        'session': _session,
-      });
+      final session = _session;
+      final request = {...values, 'command': name, 'session': session};
+      final platform = android;
+      final result = platform == null
+          ? _client!.request(request)
+          : await platform.request(request);
+      return _session == session && !_disposed ? result : null;
     } catch (e) {
       error = '$e';
       return null;
@@ -160,6 +164,10 @@ class PilotController extends ChangeNotifier {
     if (_disposed || _session == null || _closing != null) return;
     if (name == 'initialize' || name == 'initialize_engine') {
       setupAttempted = true;
+    }
+    if (android != null) {
+      unawaited(_androidCommand(name, values));
+      return;
     }
     try {
       final result = _client!.request({
@@ -189,6 +197,39 @@ class PilotController extends ChangeNotifier {
       }
     }
     notifyListeners();
+  }
+
+  Future<void> _androidCommand(String name, Map<String, dynamic> values) async {
+    final session = _session;
+    final polling = name == 'status';
+    if (polling && _statusPending) return;
+    if (polling) _statusPending = true;
+    try {
+      final result = await android!.request({
+        if (name.startsWith('initialize')) ..._resources,
+        ...values,
+        'command': name,
+        'session': session,
+      });
+      if (_disposed || _session != session) return;
+      if (result == null) {
+        _timer?.cancel();
+        _timer = null;
+        _session = null;
+        return;
+      }
+      final next = result['state'] as Map<String, dynamic>;
+      final previous = state?['generation'] as int? ?? 0;
+      if ((next['generation'] as int? ?? 0) >= previous) {
+        state = next;
+        error = next['error'] as String?;
+      }
+    } catch (e) {
+      if (!_disposed && _session == session) error = '$e';
+    } finally {
+      if (polling) _statusPending = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 
   Future<void> close() => _closing ??= _closeNative();
