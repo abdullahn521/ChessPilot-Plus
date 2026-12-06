@@ -15,6 +15,13 @@ fn main() {
         }
         return;
     }
+    if args.len() == 3 && args[0] == "--verify-private" {
+        match human_gm::ProbeEngine::load_private(Path::new(&args[1]), Path::new(&args[2])) {
+            Ok((_, model)) => println!("Verified {model}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return;
+    }
     if args.len() < 6 {
         eprintln!(
             "Usage: maia_probe ONNX SHA256 ORT_LIB ROOT_FEN SELF_RATING OPP_RATING [UCI_MOVE ...]"

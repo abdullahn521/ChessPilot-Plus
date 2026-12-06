@@ -1,0 +1,59 @@
+name: Human GM host qualification
+
+on:
+  push:
+    branches: ['dot/plynova-human-gm']
+    paths: ['native/**', 'tool/maia/**', 'tool/benchmark_human_gm.py', 'tool/verify_recovery_challenges.py', 'docs/HUMAN_GM_MASTER_CHECKLIST.md', '.github/workflows/human-gm-host.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: human-gm-host-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    if: github.ref == 'refs/heads/dot/plynova-human-gm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: 1.92.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate Rust workspace and build the native qualification runner
+        run: |
+          cargo test --locked --manifest-path native/Cargo.toml --workspace
+          cargo build --release --locked --manifest-path native/Cargo.toml -p chesspilot-runtime --features human-gm-qualification --bin maia_probe
+      - name: Verify temporary official model downloads and export parity
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          python -m pip install numpy==2.5.5 onnx==1.17.0 onnxruntime==1.20.1 python-chess==1.999
+          git clone https://github.com/CSSLab/maia3.git "$RUNNER_TEMP/maia-source"
+          git -C "$RUNNER_TEMP/maia-source" checkout --detach 1e13597c42d4858b7cfd7cfdae01e297263364b2
+          python tool/maia/verify_export.py --source "$RUNNER_TEMP/maia-source" --output "$RUNNER_TEMP/maia-models"
+          mkdir -p "$RUNNER_TEMP/maia-evidence"
+          cp "$RUNNER_TEMP/maia-models/"*.parity.json "$RUNNER_TEMP/maia-evidence/"
+      - name: Run paired Stockfish matches from distinct openings and disadvantaged starts
+        run: |
+          curl --fail --location --retry 2 https://github.com/official-stockfish/Stockfish/releases/download/sf_18/stockfish-ubuntu-x86-64-avx2.tar -o "$RUNNER_TEMP/sf18.tar"
+          tar -xf "$RUNNER_TEMP/sf18.tar" -C "$RUNNER_TEMP"
+          ort=$(python -c 'import onnxruntime as o; from pathlib import Path; print(Path(o.__file__).parent / "capi" / "libonnxruntime.so.1.20.1")')
+          for model in 23m 5m; do
+            graph="$RUNNER_TEMP/maia-models/maia3-$model.history.fp32.onnx"
+            sha=$(sha256sum "$graph" | cut -d' ' -f1)
+            python tool/benchmark_human_gm.py --probe native/target/release/maia_probe \
+              --graph "$graph" --runtime "$ort" --sha "$sha" \
+              --opponent "$RUNNER_TEMP/stockfish/stockfish-ubuntu-x86-64-avx2" \
+              --report "$RUNNER_TEMP/maia-evidence/matches-$model.json" --expanded --plies 120
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: human-gm-host-evidence
+          path: ${{ runner.temp }}/maia-evidence/*.json
+          if-no-files-found: warn

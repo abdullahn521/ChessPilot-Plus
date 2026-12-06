@@ -1,6 +1,12 @@
 //! Isolated Maia-3 decision engine for disclosed sparring, not overlay input.
+mod assets;
+pub(crate) mod dialogue;
+pub(crate) mod coach;
 mod model;
+pub(crate) mod recovery;
 pub(crate) mod sparring;
+pub(crate) mod strategy;
+pub(crate) mod timeline;
 
 use crate::local_bullet::LocalPosition;
 use chess::{ChessMove, Color};
@@ -42,6 +48,14 @@ pub struct ProbeEngine {
 }
 
 impl ProbeEngine {
+    /// Host qualification of a privately provisioned model directory.
+    pub fn load_private(directory: &Path, runtime: &Path) -> Result<(Self, &'static str), String> {
+        let asset = assets::locate(directory)?;
+        let engine = Self::load(&asset.path, asset.variant.sha256(), runtime)?;
+        Ok((engine, asset.variant.filename()))
+    }
+
+
     pub fn load(graph: &Path, digest: &str, runtime: &Path) -> Result<Self, String> {
         validate_asset(graph, digest)?;
         let load = Instant::now();

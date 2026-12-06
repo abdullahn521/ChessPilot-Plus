@@ -242,3 +242,29 @@ replacement of 2.0.5. The 23M/5M reference graphs that repeat one frame do not
 qualify. This branch adds a true-history native model contract, legal-position
 decision and conditional-reply code, and a host qualification entry point. See
 `docs/HUMAN_GM.md` and `tool/maia` for qualification and remaining gates.
+
+## Human GM full audit checkpoint
+Read the full original 50-line specification from the owner's Library, the
+accepted conversation and completion order. Keep the individual requirements
+and separate host/Android/phone evidence current in
+[HUMAN_GM_MASTER_CHECKLIST.md](HUMAN_GM_MASTER_CHECKLIST.md).
+
+Recognition is an independent release gate. Base `a5c70fa` reproduced visible
+e4 and ...e6 with failed acknowledgement. Isolated candidate `5eda2e3` shares
+immutable frame pixels, reorganises preprocessing without changing output,
+and records frame age and timing; no freshness cut-off, permission or
+legal/geometry checks were weakened. Its host suite passed 166 tests with 13
+optional tests ignored. Exact Android job 47710401909 is pending, plus the
+source-equivalent earlier run 47710375780. Do not merge based on host results.
+
+This branch adds isolated host move acknowledgement and game context,
+deterministic objective grading, evidence-only conversational context,
+position features, two independently validated Recovery Challenge fixtures,
+digest-pinned candidate model selection and expanded match qualification.
+Current Rust workspace: 189 passed, 13 optional ignored. The production mode
+picker, expanded Android Coach, live Gemma inference/voice, physical S24+,
+licensing decision, and APK remain outstanding. No model weights or APK are
+included. If privately provisioning a model, use the official exporter after
+checking individual-use terms, then use `maia_probe --verify-private MODELS ORT`.
+The model identifier is shown; missing 23M can select qualified 5M, corruption
+is surfaced and does not trigger a silent fallback.
