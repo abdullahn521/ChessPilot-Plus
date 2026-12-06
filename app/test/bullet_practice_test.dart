@@ -58,9 +58,9 @@ void main() {
       await tester.pump();
       expect(pilot.started, true);
       expect(find.text('Your move'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('White e2'));
+      await tester.tap(find.byKey(const ValueKey('bullet-square-e2')));
       await tester.pump();
-      await tester.tap(find.bySemanticsLabel('e4'));
+      await tester.tap(find.byKey(const ValueKey('bullet-square-e4')));
       await tester.pump();
       expect(pilot.input, {'id': 13, 'ply': 0, 'uci': 'e2e4'});
       expect(find.text('Stockfish thinking'), findsOneWidget);

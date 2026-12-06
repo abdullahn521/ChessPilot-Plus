@@ -280,6 +280,7 @@ class _BulletPracticeScreenState extends State<BulletPracticeScreen>
                                 button: true,
                                 selected: selected,
                                 child: GestureDetector(
+                                  key: ValueKey('bullet-square-$square'),
                                   behavior: HitTestBehavior.opaque,
                                   onTap: () => _press(square),
                                   child: ColoredBox(
