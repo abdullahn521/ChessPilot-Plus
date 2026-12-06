@@ -180,7 +180,11 @@ void main() {
       expect(first.state!['capture_ready'], isTrue, reason: first.error);
       await tester.drag(find.byType(ListView), const Offset(0, 680));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Show floating controls'));
+      await tester.scrollUntilVisible(
+        find.text('Show floating controls'),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pump();
       await tester.tap(find.text('Show floating controls'));
       await tester.pump();

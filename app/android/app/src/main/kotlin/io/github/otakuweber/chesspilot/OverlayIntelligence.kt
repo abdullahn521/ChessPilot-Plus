@@ -74,7 +74,9 @@ internal class OverlayIntelligence(
         } ?: "—"
         val pv = metrics?.optJSONArray("pv")
         val variation = pv?.let { (0 until minOf(it.length(), 5)).joinToString(" ") { index -> it.optString(index) } }
-        val profile = next.optJSONObject("search")?.field("profile")?.replaceFirstChar { it.uppercase() }
+        val profile = next.optJSONObject("search")?.field("profile")?.let {
+            if (it == "bullet_extreme") "Bullet Extreme" else it.replaceFirstChar { initial -> initial.uppercase() }
+        }
         val phase = when {
             next.optBoolean("ponder_active") -> "Pondering"
             search?.optBoolean("live") == true -> "Live search"
