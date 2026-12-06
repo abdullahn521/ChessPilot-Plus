@@ -41,6 +41,7 @@ class ProjectionService : Service() {
     private var reader: ImageReader? = null
     private var standbyReader: ImageReader? = null
     private var refreshCount = 0L
+    private var awaitingRequestedImage = false // Capture handler only.
     private var epoch = 0L
     private var dimensions = Pair(0, 0)
     private var rotation = 0
@@ -58,6 +59,7 @@ class ProjectionService : Service() {
             if (closing.get()) return
             try {
                 if (PlatformBridge.takeFrameRequest(epoch)) {
+                    awaitingRequestedImage = true
                     // A detach and reattach to the same producer can coalesce in a single
                     // display traversal. Give the compositor a distinct output surface.
                     val target = checkNotNull(display)
@@ -211,7 +213,15 @@ class ProjectionService : Service() {
             return
         }
         // Only an active session pinned to the verified offline board may sample faster.
-        val frameInterval = if (PlatformBridge.fastFrames(epoch)) 16_000_000 else 100_000_000
+        val scoped = PlatformBridge.fastFrames(epoch)
+        // ONNX and the external bot share CPU with this producer. While an
+        // inference/search is running there is no consumer for extra RGB copies.
+        // acquireLatestImage still drains and closes images on every callback.
+        if (scoped && !awaitingRequestedImage) {
+            awaitingRequestedImage = PlatformBridge.takeFrameRequest(epoch)
+            if (!awaitingRequestedImage) return
+        }
+        val frameInterval = if (scoped) 16_000_000 else 100_000_000
         if (now - lastFrame < frameInterval) return
         check(geometryMatches()) { "Display geometry changed" }
         check(image.cropRect.left == 0 && image.cropRect.top == 0 &&
@@ -235,6 +245,7 @@ class ProjectionService : Service() {
         lastImageTimestamp = image.timestamp
         PlatformBridge.frame(epoch, plane.buffer.slice(), image.width, image.height, plane.rowStride,
             plane.pixelStride, age, image.timestamp)
+        awaitingRequestedImage = false
     }
 
     private fun captureNote(note: String) {
