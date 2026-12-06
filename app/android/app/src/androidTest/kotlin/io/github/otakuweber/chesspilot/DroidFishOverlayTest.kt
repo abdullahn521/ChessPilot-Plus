@@ -61,6 +61,16 @@ class DroidFishOverlayTest {
             await("Native board detector not ready") { state().optBoolean("capture_ready") }
             context.startActivity(intent)
             await("DroidFish did not return to the game") { automation.rootInActiveWindow?.packageName == "org.petero.droidfish" }
+            // Foreground accessibility can arrive before the first frame from
+            // that new surface. Let the existing scan establish the initial board
+            // before the timed Auto opponent-response portion of the test.
+            for (attempt in 1..3) {
+                PilotRuntime.action("scan_board")
+                await("Initial board scan did not finish") { !state().optBoolean("busy") }
+                if (state().optBoolean("turn_confirmed")) break
+                SystemClock.sleep(700)
+            }
+            check(state().optBoolean("turn_confirmed")) { "DroidFish initial capture not confirmed: " + state() }
             PilotRuntime.action("reload_auto")
             await("Scoped overlay did not enter fast mode: " + state()) {
                 PlatformBridge.fastFrames(PilotRuntime.captureEpoch)
@@ -79,6 +89,16 @@ class DroidFishOverlayTest {
             shot.recycle()
             PilotRuntime.action("stop")
             await("Fast capture continued after Stop") { !PlatformBridge.fastFrames(PilotRuntime.captureEpoch) }
+        } catch (failure: Throwable) {
+            runCatching {
+                val info = PilotRuntime.command("diagnostics", JSONObject().put("include_tail",true))
+                val pipes = automation.executeShellCommandRw("dd of=/data/local/tmp/plynova-evidence/native-diagnostics.json")
+                ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use { stream ->
+                    stream.write(info.toString().toByteArray())
+                }
+                ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use { it.readBytes() }
+            }
+            throw failure
         } finally {
             inst.runOnMainSync {
                 activity.endProjection()
