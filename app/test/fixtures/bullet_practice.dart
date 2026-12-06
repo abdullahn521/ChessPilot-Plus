@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'pilot_controller.dart';
+import 'package:chesspilot/pilot_controller.dart';
 
 /// Isolated local chessboard. Native Rust owns the clock, legality and move trigger.
 class BulletPracticeScreen extends StatefulWidget {

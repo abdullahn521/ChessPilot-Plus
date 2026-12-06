@@ -1131,7 +1131,7 @@ fn wait_for_fresh_reply(
                 }
                 if let Some(fen) = crate::recognition::single_legal_successor(&known.fen, board) {
                     if fen.split_whitespace().nth(1) == Some(color.fen()) {
-                        log::info!(target:"recognition","Verified fresh reply: first_seen_to_legal_us={}", first_seen.elapsed().as_micros());
+                        log::info!(target:"recognition","Verified fresh reply: first_frame_ts_ns={observed_at} confirming_frame_ts_ns={timestamp} first_seen_to_legal_us={}", first_seen.elapsed().as_micros());
                         let position = KnownPosition {
                             fen,
                             geometry: current.board.geometry,

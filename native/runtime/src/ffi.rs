@@ -118,7 +118,9 @@ pub fn request(value: Value) -> Result<Value, String> {
     }
     match command {
         "status" => {}
+        #[cfg(not(target_os = "android"))]
         "practice_status" => return Ok(json!({"practice":session.practice_status()})),
+        #[cfg(not(target_os = "android"))]
         "practice_start" => {
             let game_id = session.practice_start(
                 value["black"].as_bool().ok_or("Choose a local side")?,
@@ -129,6 +131,7 @@ pub fn request(value: Value) -> Result<Value, String> {
             )?;
             return Ok(json!({"id":game_id}));
         }
+        #[cfg(not(target_os = "android"))]
         "practice_play" => {
             session.practice_play(
                 value["id"].as_u64().ok_or("Missing local game ID")?,
@@ -137,6 +140,7 @@ pub fn request(value: Value) -> Result<Value, String> {
             )?;
             return Ok(json!({"practice":session.practice_status()}));
         }
+        #[cfg(not(target_os = "android"))]
         "practice_stop" => {
             session.practice_stop();
             return Ok(json!({}));

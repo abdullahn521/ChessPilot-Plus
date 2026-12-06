@@ -1,4 +1,4 @@
-import 'package:chesspilot/bullet_practice.dart';
+import 'fixtures/bullet_practice.dart';
 import 'package:chesspilot/pilot_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

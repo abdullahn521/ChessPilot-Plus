@@ -1687,6 +1687,7 @@ impl Session {
                 }
             }
             Progress::Candidate(analysis) => {
+                log::debug!(target:"timing","engine_decision generation={id} search={} move={:?}", state.search_sequence, analysis.best_move);
                 state.search_phase = Some("completed");
                 state.ponder.active = false;
                 state.analysis = Some(analysis);

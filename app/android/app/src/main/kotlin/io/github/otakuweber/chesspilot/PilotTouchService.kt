@@ -162,6 +162,7 @@ class PilotTouchService : AccessibilityService() {
                 return
             }
             active = true
+            val submittedAt = android.os.SystemClock.elapsedRealtimeNanos()
             val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(description: GestureDescription) { finish(0) }
                 override fun onCancelled(description: GestureDescription) { finish(2) }
@@ -170,6 +171,8 @@ class PilotTouchService : AccessibilityService() {
                     PlatformBridge.gestureResult(epoch, id, result)
                 }
             }, handler)
+            if (BuildConfig.DEBUG) android.util.Log.i("NovaPlyTiming",
+                "gesture epoch=$epoch id=$id elapsed_ns=$submittedAt accepted=$accepted")
             if (!accepted) {
                 active = false
                 PlatformBridge.gestureResult(epoch, id, 1)

@@ -207,17 +207,6 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
         ),
       ),
       const SizedBox(height: 13),
-      FilledButton.tonalIcon(
-        onPressed: busy || capture || state['engine_ready'] != true
-            ? null
-            : () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => BulletPracticeScreen(pilot: pilot),
-                ),
-              ),
-        icon: const Icon(Icons.bolt),
-        label: const Text('Bullet Extreme · Local practice'),
-      ),
       if (capture) ...[
         const SizedBox(height: 11),
         FilledButton.icon(

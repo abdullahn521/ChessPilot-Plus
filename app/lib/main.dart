@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:ui' show AppExitResponse;
 import 'pilot_controller.dart';
-import 'bullet_practice.dart';
 import 'diagnostics.dart';
 import 'desktop_platform.dart';
 
