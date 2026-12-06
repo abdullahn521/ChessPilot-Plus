@@ -17,6 +17,9 @@ class DroidFishOverlayTest {
         val context = inst.targetContext
         val automation = inst.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         automation.serviceInfo = automation.serviceInfo.apply { flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
+        // Keep NovaPly's floating window outside DroidFish's board and upper action row.
+        context.getSharedPreferences("phone_controls",0).edit()
+            .putBoolean("expanded",false).putFloat("vertical",0.96f).commit()
         val activity = inst.startActivitySync(
             Intent(context, RecognitionFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as RecognitionFixtureActivity
@@ -31,27 +34,32 @@ class DroidFishOverlayTest {
             PilotRuntime.command("configure", JSONObject()
                 .put("mode","click").put("profile","bullet_extreme")
                 .put("auto_recognition",false))
-            inst.runOnMainSync { activity.requestProjection() }
-            tap(automation, "Start")
-            await("Screen sharing did not start") { PilotRuntime.captureEpoch != 0L }
-            PilotRuntime.command("initialize_capture", resources)
-            await("Native board detector not ready") { state().optBoolean("capture_ready") }
-
             val intent = checkNotNull(context.packageManager.getLaunchIntentForPackage("org.petero.droidfish"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             context.startActivity(intent)
             await("DroidFish not foreground") {
                 val root = automation.rootInActiveWindow
                 if (root?.packageName?.toString()?.endsWith("permissioncontroller") == true) {
-                    // A fresh emulator may ask the external app for storage. It is not needed for this test.
                     listOf("Don't allow", "Don’t allow", "Deny").firstNotNullOfOrNull { label ->
                         find(root, label)
                     }?.let { tapBounds(automation, it) }
                     false
                 } else root?.packageName == "org.petero.droidfish"
             }
+            finishDroidFishTour(automation)
             tap(automation,"org.petero.droidfish:id/modeButton")
             tap(automation,"Play White")
+
+            // Establish standard screen sharing only after the target board and mode are ready.
+            context.startActivity(Intent(context, RecognitionFixtureActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            await("Capture fixture not foreground") { automation.rootInActiveWindow?.packageName == context.packageName }
+            inst.runOnMainSync { activity.requestProjection() }
+            tap(automation, "Start")
+            await("Screen sharing did not start") { PilotRuntime.captureEpoch != 0L }
+            PilotRuntime.command("initialize_capture", resources)
+            await("Native board detector not ready") { state().optBoolean("capture_ready") }
+            context.startActivity(intent)
             await("DroidFish did not return to the game") { automation.rootInActiveWindow?.packageName == "org.petero.droidfish" }
             PilotRuntime.action("reload_auto")
             await("Scoped overlay did not enter fast mode: " + state()) {
@@ -78,6 +86,22 @@ class DroidFishOverlayTest {
                 PilotTouchService.current?.disableSelf()
             }
         }
+    }
+
+    private fun finishDroidFishTour(automation: UiAutomation) {
+        val titles = listOf("Left Menu","Right Menu","Chess Board","Buttons","Move List","Analysis information")
+        SystemClock.sleep(600)
+        repeat(12) {
+            val root = automation.rootInActiveWindow ?: return
+            val stage = titles.firstOrNull { find(root,it) != null } ?: return
+            val area = Rect().apply(root::getBoundsInScreen)
+            // The upstream tutorial advances when tapping outside its highlighted control.
+            val x = area.centerX()
+            val y = area.top + area.height() * (if (stage == "Analysis information") 12 else 80) / 100
+            tapBounds(automation,Rect(x-1,y-1,x+1,y+1))
+            SystemClock.sleep(450)
+        }
+        error("DroidFish's first launch tour did not close")
     }
 
     private fun shell(automation: UiAutomation, command: String) {
