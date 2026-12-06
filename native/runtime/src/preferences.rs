@@ -34,6 +34,7 @@ impl EnginePreferences {
         if let Some(profile) = value.get("profile") {
             next.profile = match profile.as_str() {
                 Some("bullet") => "bullet",
+                Some("bullet_extreme") => "bullet_extreme",
                 Some("blitz") => "blitz",
                 Some("rapid") => "rapid",
                 _ => return Err("Unknown search profile".into()),

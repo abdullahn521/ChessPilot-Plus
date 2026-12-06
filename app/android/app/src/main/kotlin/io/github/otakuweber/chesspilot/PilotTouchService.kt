@@ -3,14 +3,28 @@ package io.github.otakuweber.chesspilot
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.app.KeyguardManager
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.view.Display
+import java.security.MessageDigest
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import org.json.JSONObject
 
 class PilotTouchService : AccessibilityService() {
-    companion object { @Volatile var current: PilotTouchService? = null; private set }
+    companion object {
+        @Volatile var current: PilotTouchService? = null; private set
+        private const val OFFLINE_PACKAGE = "org.petero.droidfish"
+        private const val OFFLINE_ACTIVITY = "org.petero.droidfish.DroidFish"
+        private const val OFFLINE_VERSION = 100L
+        // F-Droid signer index for org.petero.droidfish; version 100 is DroidFish 1.90.
+        private const val OFFLINE_SIGNER = "667627ffe56b46d76ecc5fa2264ca5747373c7fb93d5d4f199302f521b4aeabc"
+    }
     private val handler = Handler(Looper.getMainLooper())
+    private var approvedEpoch = 0L // Main looper only; authorization never migrates across captures.
     private var active = false
     private var overlay: PhoneOverlay? = null
     private var lastSnapshot = 0L
@@ -22,6 +36,7 @@ class PilotTouchService : AccessibilityService() {
             if (current !== this@PilotTouchService) return
             try {
                 val epoch = PilotRuntime.captureEpoch
+                revokeIfUnusable(epoch)
                 if (epoch != 0L && !PilotRuntime.dashboardVisible) {
                     if (overlay == null) overlay = PhoneOverlay(this@PilotTouchService)
                     val now=android.os.SystemClock.uptimeMillis()
@@ -125,6 +140,7 @@ class PilotTouchService : AccessibilityService() {
             return
         }
         try {
+            revokeIfUnusable(epoch)
             if (!ProjectionService.geometryIsCurrent() || magnificationController.scale != 1f) {
                 PlatformBridge.gestureResult(epoch, id, 1)
                 PilotRuntime.stopCapture("Display geometry or magnification changed; restart capture")
@@ -164,15 +180,70 @@ class PilotTouchService : AccessibilityService() {
             PilotRuntime.stopCapture("Touch dispatch failed: ${error.message}")
         }
     }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    private fun revokeBoard() {
+        val epoch = approvedEpoch
+        approvedEpoch = 0L
+        if (epoch != 0L) PlatformBridge.approvedBoard(epoch, false)
+    }
+
+    private fun eligibleCapture(epoch: Long): Boolean =
+        epoch != 0L && current === this && epoch == PilotRuntime.captureEpoch &&
+            !PilotRuntime.dashboardVisible &&
+            getSystemService(PowerManager::class.java)?.isInteractive == true &&
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false &&
+            ProjectionService.geometryIsCurrent()
+
+    private fun revokeIfUnusable(epoch: Long) {
+        if (approvedEpoch != 0L && (approvedEpoch != epoch || !eligibleCapture(epoch))) revokeBoard()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun expectedOfflineSigner(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return runCatching {
+            val info = packageManager.getPackageInfo(OFFLINE_PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signer = info.signingInfo?.apkContentsSigners?.singleOrNull() ?: return false
+            val digest = MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())
+            info.longVersionCode == OFFLINE_VERSION &&
+                digest.joinToString("") { "%02x".format(it.toInt() and 0xff) } == OFFLINE_SIGNER
+        }.getOrDefault(false)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            revokeBoard()
+            return
+        }
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val epoch = PilotRuntime.captureEpoch
+        val onDefaultDisplay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            event.displayId == Display.DEFAULT_DISPLAY
+        if (!onDefaultDisplay || !event.isFullScreen ||
+            event.packageName?.toString() != OFFLINE_PACKAGE ||
+            event.className?.toString() != OFFLINE_ACTIVITY ||
+            !eligibleCapture(epoch) || !expectedOfflineSigner() || !eligibleCapture(epoch)) {
+            revokeBoard()
+            return
+        }
+        if (approvedEpoch != epoch) {
+            revokeBoard()
+            approvedEpoch = epoch
+            PlatformBridge.approvedBoard(epoch, true)
+        }
+    }
     override fun onConfigurationChanged(configuration: android.content.res.Configuration) {
         super.onConfigurationChanged(configuration)
+        revokeBoard()
         if(PilotRuntime.captureEpoch!=0L) PilotRuntime.action("stop")
         overlay?.close();overlay=null
     }
-    override fun onInterrupt() { PilotRuntime.stopCapture("Accessibility service interrupted") }
+    override fun onInterrupt() {
+        revokeBoard()
+        PilotRuntime.stopCapture("Accessibility service interrupted")
+    }
     override fun onDestroy() {
         handler.removeCallbacks(poll)
+        revokeBoard()
         cancelDelayedScan()
         overlay?.close();overlay=null
         android.util.Log.i("ChessPilotTouch", "Destroyed ${System.identityHashCode(this)}; owner=${current === this}")

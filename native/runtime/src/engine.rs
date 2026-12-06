@@ -49,7 +49,7 @@ pub enum SearchMode {
 impl SearchMode {
     pub fn for_profile(profile: &str) -> Option<Self> {
         let (minimum_ms, maximum_ms) = match profile {
-            "bullet" => (50, 250),
+            "bullet" | "bullet_extreme" => (50, 250),
             "blitz" => (150, 1_000),
             "rapid" => (300, 3_000),
             _ => return None,

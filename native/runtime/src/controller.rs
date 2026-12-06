@@ -1,6 +1,8 @@
 //! Serialized capture, analysis, execution and visual verification.
 use crate::{
-    desktop::{self, input::InputError, Capture, CaptureBounds, Observation, RawObservation},
+    desktop::{
+        self, input::InputError, Capture, CaptureBounds, FrameIdentity, Observation, RawObservation,
+    },
     engine::{Analysis, EngineService, Score},
     vision::{BoardReader, Predictor},
 };
@@ -26,6 +28,24 @@ pub trait BoardSource {
         color
     }
 
+    fn has_fresh_replies(&self) -> bool {
+        false
+    }
+    fn keep_confirmed(&mut self, _observation: Observation) {}
+    fn take_confirmed(&mut self) -> Option<Observation> {
+        None
+    }
+
+    fn observe_fresh(
+        &mut self,
+        _color: Color,
+        _cursor: &mut Option<FrameIdentity>,
+        _deadline: Instant,
+        _cancelled: &AtomicBool,
+    ) -> Result<(Observation, u64), String> {
+        Err("Source has no scoped fresh-frame support".into())
+    }
+
     fn observe(&mut self, color: Color, cancelled: &AtomicBool) -> Result<Observation, String>;
     fn raw(&mut self, cancelled: &AtomicBool) -> Result<RawObservation, String>;
 }
@@ -33,10 +53,46 @@ pub struct Perception<'a, C, P> {
     pub capture: C,
     pub reader: &'a mut BoardReader<P>,
     pub bottom: Option<Color>,
+    pub(crate) confirmed: Option<Observation>,
 }
 impl<C: Capture, P: Predictor> BoardSource for Perception<'_, C, P> {
     fn orientation(&self, color: Color) -> Color {
         self.bottom.unwrap_or(color)
+    }
+    fn has_fresh_replies(&self) -> bool {
+        self.capture.has_fresh_replies()
+    }
+    fn keep_confirmed(&mut self, observation: Observation) {
+        self.confirmed = Some(observation);
+    }
+    fn take_confirmed(&mut self) -> Option<Observation> {
+        self.confirmed
+            .take()
+            .filter(|f| f.captured_at.elapsed() < Duration::from_millis(150))
+    }
+    fn observe_fresh(
+        &mut self,
+        color: Color,
+        cursor: &mut Option<FrameIdentity>,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<(Observation, u64), String> {
+        let frame = self.capture.capture_fresh(*cursor, deadline, cancelled)?;
+        let identity = frame.identity.ok_or("Missing Android frame identity")?;
+        let timestamp = frame
+            .source_timestamp
+            .ok_or("Missing Android frame timestamp")?;
+        if cursor.is_some_and(|old| {
+            old.epoch != identity.epoch
+                || old.revision != identity.revision
+                || old.sequence >= identity.sequence
+        }) {
+            return Err("Frame identity changed or repeated".into());
+        }
+        *cursor = Some(identity);
+        let raw = desktop::detect_frame(frame, self.reader, true, cancelled)?;
+        let observed = desktop::observed_board(&self.capture, raw, self.bottom.unwrap_or(color))?;
+        Ok((observed, timestamp))
     }
     fn observe(&mut self, color: Color, cancelled: &AtomicBool) -> Result<Observation, String> {
         desktop::observe(
@@ -51,6 +107,9 @@ impl<C: Capture, P: Predictor> BoardSource for Perception<'_, C, P> {
     }
 }
 pub trait Automation {
+    fn fast_execution(&self) -> bool {
+        false
+    }
     fn return_pointer(
         &mut self,
         _target: desktop::return_target::ReturnTarget,
@@ -456,6 +515,56 @@ fn verify(
     check(cancelled)?;
     Err(PlayError::VerificationFailed)
 }
+fn verify_fresh_move(
+    source: &mut impl BoardSource,
+    reference: &Observation,
+    color: Color,
+    expected: &str,
+    cancelled: &AtomicBool,
+) -> Result<String, PlayError> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut cursor = None;
+    let mut confirmation: Option<(String, u64)> = None;
+    while Instant::now() < deadline {
+        check(cancelled)?;
+        match source.observe_fresh(color, &mut cursor, deadline, cancelled) {
+            Ok((current, timestamp)) => {
+                geometry(reference, &current)?;
+                if current.captured_at.elapsed() > Duration::from_millis(500) {
+                    continue;
+                }
+                let next = if placement(&current.board.fen) == placement(expected) {
+                    Some(expected.to_owned())
+                } else {
+                    // A quick opponent reply may arrive before we see our own settled frame.
+                    crate::recognition::single_legal_successor(expected, &current.board.fen)
+                };
+                if let Some(next) = next {
+                    if let Some((prior, first)) = &confirmation {
+                        if prior == &next {
+                            if timestamp.saturating_sub(*first) >= 12_000_000 {
+                                return Ok(next);
+                            }
+                            continue;
+                        }
+                    }
+                    confirmation = Some((next, timestamp));
+                } else {
+                    confirmation = None;
+                }
+            }
+            Err(error)
+                if error.contains("no longer active") || error.contains("capture changed") =>
+            {
+                return Err(PlayError::GeometryChanged)
+            }
+            Err(_) => {
+                confirmation = None;
+            }
+        }
+    }
+    Err(PlayError::VerificationFailed)
+}
 struct CastleMove<'a> {
     king: &'a str,
     side: CastleSide,
@@ -756,7 +865,10 @@ pub fn play_position(
     let recognition_start = Instant::now();
     let original = match (initial, &reconciled) {
         (Some(position), None) => position,
-        _ => observe(source, input, color, cancelled)?,
+        _ => match source.take_confirmed() {
+            Some(approved) => approved,
+            None => observe(source, input, color, cancelled)?,
+        },
     };
     let recognition_ms = recognition_start.elapsed().as_millis() as u64;
     let response_start = Instant::now();
@@ -857,7 +969,19 @@ pub fn play_position(
             .has_legal_moves(expected, cancelled)
             .map_err(PlayError::Engine)?;
     progress(Progress::Status("Checking board before input..."));
-    let current = observe(source, input, color, cancelled)?;
+    let current = if input.fast_execution() {
+        source
+            .observe_fresh(
+                color,
+                &mut None,
+                Instant::now() + Duration::from_millis(500),
+                cancelled,
+            )
+            .map_err(PlayError::Detection)?
+            .0
+    } else {
+        observe(source, input, color, cancelled)?
+    };
     geometry(&original, &current)?;
     if placement(&original.board.fen) != placement(&current.board.fen) {
         return Err(PlayError::PositionChanged);
@@ -891,7 +1015,7 @@ pub fn play_position(
             Err(PlayError::VerificationFailed) => false,
             Err(error) => return Err(error),
         };
-    } else {
+    } else if !input.fast_execution() || mv.promotion.is_some() || checkmate {
         settle(input, settings.move_mode, cancelled)?;
     }
     if mv.promotion.is_some() {
@@ -900,19 +1024,23 @@ pub fn play_position(
     }
     let confirmed_fen = if !confirmed {
         progress(Progress::Status("Verifying move..."));
-        verify(
-            source,
-            input,
-            engine,
-            &current,
-            Verification {
-                color,
-                expected,
-                promotion: mv.promotion.is_some(),
-                checkmate,
-            },
-            cancelled,
-        )?
+        if input.fast_execution() && mv.promotion.is_none() && side.is_none() && !checkmate {
+            verify_fresh_move(source, &current, color, expected, cancelled)?
+        } else {
+            verify(
+                source,
+                input,
+                engine,
+                &current,
+                Verification {
+                    color,
+                    expected,
+                    promotion: mv.promotion.is_some(),
+                    checkmate,
+                },
+                cancelled,
+            )?
+        }
     } else {
         expected.to_owned()
     };
@@ -935,6 +1063,99 @@ fn validate_known(known: &KnownPosition, current: &Observation) -> Result<(), Pl
     }
     fresh(current.captured_at)
 }
+/// Observe a unique, stable reply on an already scoped offline board.
+fn wait_for_fresh_reply(
+    source: &mut impl BoardSource,
+    engine: &mut impl History,
+    known: &KnownPosition,
+    color: Color,
+    cancelled: &AtomicBool,
+    progress: &mut impl FnMut(Progress),
+) -> Result<KnownPosition, PlayError> {
+    let mut cursor = None;
+    let mut candidate: Option<(String, u64, Instant)> = None;
+    let mut unhealthy_since = None;
+    let mut ponder = engine.ponder_status();
+    loop {
+        check(cancelled)?;
+        engine.poll_ponder().map_err(PlayError::Engine)?;
+        let status = engine.ponder_status();
+        if status != ponder {
+            progress(Progress::Ponder(status));
+            ponder = status;
+        }
+        let observation = source.observe_fresh(
+            color,
+            &mut cursor,
+            Instant::now() + Duration::from_millis(300),
+            cancelled,
+        );
+        let (current, timestamp) = match observation {
+            Ok(pair) => pair,
+            Err(error) => {
+                check(cancelled)?;
+                if error.contains("no longer active")
+                    || error.contains("capture changed")
+                    || error.contains("Frame identity changed")
+                    || error.contains("Floating controls")
+                {
+                    return Err(PlayError::GeometryChanged);
+                }
+                candidate = None;
+                let since = unhealthy_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_secs(2) {
+                    return Err(PlayError::Detection(error));
+                }
+                continue;
+            }
+        };
+        validate_known(known, &current)?;
+        if current.captured_at.elapsed() > Duration::from_millis(500) {
+            candidate = None;
+            let since = unhealthy_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(2) {
+                return Err(PlayError::StaleCapture);
+            }
+            continue;
+        }
+        let board = placement(&current.board.fen);
+        if board == placement(&known.fen) {
+            unhealthy_since = None;
+            candidate = None;
+            continue;
+        }
+        if let Some((prior, observed_at, first_seen)) = &candidate {
+            if prior == board {
+                if timestamp.saturating_sub(*observed_at) < 12_000_000 {
+                    continue;
+                }
+                if let Some(fen) = crate::recognition::single_legal_successor(&known.fen, board) {
+                    if fen.split_whitespace().nth(1) == Some(color.fen()) {
+                        log::info!(target:"recognition","Verified fresh reply: first_seen_to_legal_us={}", first_seen.elapsed().as_micros());
+                        let position = KnownPosition {
+                            fen,
+                            geometry: current.board.geometry,
+                            source: current.source,
+                        };
+                        source.keep_confirmed(current);
+                        return Ok(position);
+                    }
+                }
+                let since = unhealthy_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_secs(2) {
+                    return Err(PlayError::HistoryMismatch);
+                }
+                continue;
+            }
+        }
+        let since = unhealthy_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= Duration::from_secs(2) {
+            return Err(PlayError::PositionChanged);
+        }
+        candidate = Some((board.to_owned(), timestamp, current.captured_at));
+    }
+}
+
 fn wait_for_reply(
     source: &mut impl BoardSource,
     input: &mut impl Automation,
@@ -947,6 +1168,9 @@ fn wait_for_reply(
         .position
         .as_ref()
         .ok_or(PlayError::HistoryMismatch)?;
+    if source.has_fresh_replies() {
+        return wait_for_fresh_reply(source, engine, known, request.color, cancelled, progress);
+    }
     let mut failures = 0;
     let mut ponder = engine.ponder_status();
     loop {
@@ -1078,9 +1302,128 @@ pub fn auto_play(
             return Ok(());
         };
         request.position = Some(position);
-        input.wait(
-            Duration::from_secs_f64(config::MIN_MOVE_INTERVAL),
-            cancelled,
-        )?;
+        if !source.has_fresh_replies() {
+            input.wait(
+                Duration::from_secs_f64(config::MIN_MOVE_INTERVAL),
+                cancelled,
+            )?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod fresh_overlay_tests {
+    use super::*;
+    use chesspilot_core::detection::DetectedBoard;
+    use std::collections::VecDeque;
+
+    struct Frames(VecDeque<(Observation, u64)>);
+    impl BoardSource for Frames {
+        fn observe(&mut self, _: Color, _: &AtomicBool) -> Result<Observation, String> {
+            panic!("fast reply should not use the cached observation API")
+        }
+        fn raw(&mut self, _: &AtomicBool) -> Result<RawObservation, String> {
+            panic!("fast reply should not request the raw legacy capture")
+        }
+        fn observe_fresh(
+            &mut self,
+            _: Color,
+            _: &mut Option<FrameIdentity>,
+            _: Instant,
+            _: &AtomicBool,
+        ) -> Result<(Observation, u64), String> {
+            self.0
+                .pop_front()
+                .ok_or_else(|| "The approved offline board is no longer active".into())
+        }
+    }
+    struct Search;
+    impl Analyzer for Search {
+        fn analyze(
+            &mut self,
+            _: u32,
+            _: &str,
+            _: &AtomicBool,
+            _: &mut dyn FnMut(&Analysis),
+        ) -> Result<Analysis, String> {
+            unreachable!()
+        }
+    }
+    impl History for Search {
+        fn has_legal_moves(&mut self, _: &str, _: &AtomicBool) -> Result<bool, String> {
+            Ok(true)
+        }
+    }
+    fn board(fen: &str) -> Observation {
+        Observation {
+            board: DetectedBoard {
+                geometry: BoardGeometry::new(20., 30., 40.).unwrap(),
+                fen: fen.to_owned(),
+            },
+            source: CaptureBounds {
+                x: 0,
+                y: 0,
+                width: 500,
+                height: 500,
+            },
+            captured_at: Instant::now(),
+            inference_count: 1,
+        }
+    }
+    fn known() -> KnownPosition {
+        let before = board(crate::recognition::INITIAL);
+        KnownPosition {
+            fen: before.board.fen,
+            geometry: before.board.geometry,
+            source: before.source,
+        }
+    }
+
+    #[test]
+    fn fresh_reply_waits_for_two_spaced_agreeing_legal_frames() {
+        let e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR";
+        let d4 = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR";
+        let mut frames = Frames(VecDeque::from([
+            (board(e4), 16_000_000),
+            (board(d4), 32_000_000),
+            (board(e4), 48_000_000),
+            (board(e4), 54_000_000),
+            (board(e4), 64_000_000),
+        ]));
+        let result = wait_for_fresh_reply(
+            &mut frames,
+            &mut Search,
+            &known(),
+            Color::Black,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(
+            frames.0.is_empty(),
+            "No stale or too closely spaced frame can confirm"
+        );
+        assert_eq!(placement(&result.fen), e4);
+        assert_eq!(result.fen.split_whitespace().nth(1), Some("b"));
+    }
+
+    #[test]
+    fn fresh_reply_cannot_commit_a_two_ply_change() {
+        let impossible = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR";
+        let mut frames = Frames(VecDeque::from([
+            (board(impossible), 16_000_000),
+            (board(impossible), 32_000_000),
+        ]));
+        assert!(matches!(
+            wait_for_fresh_reply(
+                &mut frames,
+                &mut Search,
+                &known(),
+                Color::Black,
+                &AtomicBool::new(false),
+                &mut |_| {}
+            ),
+            Err(PlayError::GeometryChanged)
+        ));
     }
 }

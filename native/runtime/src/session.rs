@@ -1654,7 +1654,10 @@ impl Session {
             state.history.finish(result);
             self.save(state);
         } else if state.authorized_game && state.history_valid && state.rule50_known {
-            let live = state.engine_preferences.profile != "bullet";
+            let live = !matches!(
+                state.engine_preferences.profile,
+                "bullet" | "bullet_extreme"
+            );
             if state.tablebase.consider(&state.game.last_fen, id, live) {
                 state.history.record_cloud_result();
             }
@@ -1700,7 +1703,10 @@ impl Session {
                 state.search_phase = Some("searching");
                 state.search_published = None;
                 state.timing = None;
-                let live = state.engine_preferences.profile != "bullet";
+                let live = !matches!(
+                    state.engine_preferences.profile,
+                    "bullet" | "bullet_extreme"
+                );
                 if state.authorized_game && state.history_valid && state.rule50_known {
                     if state.tablebase.consider(&position.fen, id, live) {
                         state.history.record_cloud_result();
@@ -1787,6 +1793,13 @@ impl Session {
                     };
                     let mut vision = lock(&session.vision);
                     let (mut capture, mut input) = crate::desktop::open()?;
+                    use crate::desktop::Capture as _;
+                    let fresh_replies = automatic && capture.enable_fresh_replies();
+                    let extreme = fresh_replies && preferences.profile == "bullet_extreme";
+                    capture.set_fast_execution(extreme);
+                    if fresh_replies {
+                        log::info!(target:"recognition","Using verified offline fresh-frame mode; Extreme gesture profile={extreme}");
+                    }
                     let reader = vision.as_mut().ok_or("Board detector is unavailable")?;
                     reader.calibrate(calibration);
                     if cfg!(target_os = "android") && position.is_none() {
@@ -1809,6 +1822,7 @@ impl Session {
                         capture,
                         reader,
                         bottom,
+                        confirmed: None,
                     };
                     let mut engine = lock(&session.engine);
                     let mut progress_error = None;
@@ -1819,7 +1833,11 @@ impl Session {
                         }
                     };
                     let engine = engine.as_mut().ok_or("Engine is unavailable")?;
-                    engine.mode = preferences.mode;
+                    engine.mode = if extreme && matches!(preferences.mode, crate::engine::SearchMode::Adaptive { .. }) {
+                        crate::engine::SearchMode::Time(250)
+                    } else {
+                        preferences.mode
+                    };
                     engine.pondering_enabled = preferences.ponder && !matches!(preferences.mode, crate::engine::SearchMode::Depth);
                     if cfg!(target_os = "android") {
                         engine.tune(preferences.threads, preferences.hash, &session.cancelled).map_err(|e| e.to_string())?;

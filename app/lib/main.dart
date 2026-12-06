@@ -19,7 +19,7 @@ class ChessPilotApp extends StatelessWidget {
   const ChessPilotApp({super.key, this.controller});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'PlyNova',
+    title: 'NovaPly Bullet',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       brightness: Brightness.dark,

@@ -11,6 +11,8 @@ object PlatformBridge {
                        rowStride: Int, pixelStride: Int, ageNanos: Long, sourceTimestamp: Long)
     external fun invalidate(epoch: Long, reason: String)
     external fun inputConnected(connected: Boolean)
+    external fun approvedBoard(epoch: Long, approved: Boolean)
+    external fun fastFrames(epoch: Long): Boolean
     external fun takeGesture(epoch: Long): String?
     external fun gestureCurrent(epoch: Long, id: Long): Boolean
     external fun overlay(epoch: Long, left: Int, top: Int, right: Int, bottom: Int, visible: Boolean)

@@ -90,6 +90,13 @@ impl CapturedFrame {
 }
 pub trait Capture {
     fn capture(&mut self) -> Result<CapturedFrame, String>;
+    fn enable_fresh_replies(&mut self) -> bool {
+        false
+    }
+    fn has_fresh_replies(&self) -> bool {
+        false
+    }
+    fn set_fast_execution(&mut self, _enabled: bool) {}
     fn capture_fresh(
         &mut self,
         _previous: Option<FrameIdentity>,
@@ -159,6 +166,13 @@ pub fn observe(
     cancelled: &AtomicBool,
 ) -> Result<Observation, String> {
     let raw = capture_positions(capture, reader, true, cancelled)?;
+    observed_board(capture, raw, color)
+}
+pub(crate) fn observed_board(
+    capture: &impl Capture,
+    raw: RawObservation,
+    color: Color,
+) -> Result<Observation, String> {
     crate::recognition::log_candidates(&raw);
     let board =
         detect_board(color, &raw.boxes).map_err(|issue| format!("{}: {issue}", issue.code()))?;

@@ -197,7 +197,9 @@ class ProjectionService : Service() {
             }
             return
         }
-        if (now - lastFrame < 100_000_000) return
+        // Only an active session pinned to the verified offline board may sample faster.
+        val frameInterval = if (PlatformBridge.fastFrames(epoch)) 16_000_000 else 100_000_000
+        if (now - lastFrame < frameInterval) return
         check(geometryMatches()) { "Display geometry changed" }
         check(image.cropRect.left == 0 && image.cropRect.top == 0 &&
             image.cropRect.width() == dimensions.first && image.cropRect.height() == dimensions.second) {

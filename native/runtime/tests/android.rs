@@ -455,3 +455,45 @@ fn android_source_timestamps_reject_reused_buffers_but_allow_static_pixels() {
     assert_ne!(last.identity, first.identity);
     assert_eq!(first.image.pixels(), last.image.pixels());
 }
+
+#[test]
+fn fast_overlay_is_pinned_to_the_approved_capture_and_cancels_queued_gestures() {
+    let (bridge, epoch) = ready();
+    let (mut unsupported, _) = bridge.open().unwrap();
+    assert!(!unsupported.enable_fresh_replies());
+    assert!(!bridge.fast_frames(epoch));
+    bridge.approved_board(epoch, true);
+    assert!(!bridge.fast_frames(epoch));
+    let (mut capture, mut input) = bridge.open().unwrap();
+    assert!(capture.enable_fresh_replies());
+    assert!(bridge.fast_frames(epoch));
+    capture.set_fast_execution(true);
+    assert!(input.fast_execution());
+    bridge
+        .record_frame(
+            epoch,
+            RgbFrame::new(100, 100, vec![0; 30_000]).unwrap(),
+            Duration::ZERO,
+            Some(100),
+        )
+        .unwrap();
+    capture.capture().unwrap();
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let sent = scope.spawn(|| input.move_piece(A, B, MoveMode::Drag, &stop));
+        let queued = action(&bridge, epoch);
+        let id = queued["id"].as_u64().unwrap();
+        assert_eq!(queued["duration"], 120);
+        assert!(bridge.gesture_current(epoch, id));
+        bridge.approved_board(epoch, false);
+        assert!(!bridge.gesture_current(epoch, id));
+        assert!(!bridge.fast_frames(epoch));
+        assert!(sent.join().unwrap().is_err());
+        bridge.complete(epoch, id, 1);
+    });
+    bridge.approved_board(epoch, true);
+    assert!(
+        capture.capture().is_err(),
+        "Returning cannot revive the old session"
+    );
+}

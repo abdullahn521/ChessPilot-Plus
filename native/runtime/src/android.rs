@@ -111,6 +111,7 @@ struct Action {
     abandoned: bool,
     outcome: Option<i32>,
     overlay_revision: u64,
+    fast_scope: u64,
 }
 #[derive(Default)]
 struct State {
@@ -128,6 +129,9 @@ struct State {
     frame_not_before: Option<Instant>,
     overlay_revision: u64,
     error: Option<String>,
+    approved_board: bool,
+    board_scope: u64,
+    active_fast_scope: u64,
 }
 #[derive(Default)]
 pub struct Bridge {
@@ -139,6 +143,48 @@ pub fn bridge() -> &'static Arc<Bridge> {
     BRIDGE.get_or_init(|| Arc::new(Bridge::default()))
 }
 impl Bridge {
+    pub fn approved_board(&self, epoch: u64, approved: bool) {
+        if let Ok(mut s) = self.state.lock() {
+            if Self::check(&s, epoch).is_err() || s.approved_board == approved {
+                return;
+            }
+            s.approved_board = approved;
+            s.board_scope = s.board_scope.wrapping_add(1).max(1);
+            if s.active_fast_scope != 0 {
+                s.active_fast_scope = 0;
+                if let Some(action) = s.action.as_mut().filter(|a| a.fast_scope != 0) {
+                    action.abandoned = true;
+                }
+                s.cancellations = s.cancellations.wrapping_add(1);
+            }
+            // Frames captured before entering the approved window cannot drive fast play.
+            if approved {
+                s.frame = None;
+                s.frame_not_before = Some(Instant::now());
+                s.frame_requested = true;
+            }
+            self.changed.notify_all();
+        }
+    }
+
+    pub fn fast_frames(&self, epoch: u64) -> bool {
+        self.state.lock().ok().is_some_and(|s| {
+            Self::check(&s, epoch).is_ok() && s.approved_board && s.active_fast_scope != 0
+        })
+    }
+
+    fn check_scope(state: &State, scope: u64) -> Result<(), String> {
+        if scope == 0
+            || (state.approved_board
+                && state.active_fast_scope == scope
+                && state.board_scope == scope)
+        {
+            Ok(())
+        } else {
+            Err("The approved offline board is no longer active".into())
+        }
+    }
+
     pub fn capture_identity(&self) -> Option<(u64, u64)> {
         let s = self.state.lock().ok()?;
         Self::check(&s, s.epoch).ok()?;
@@ -185,6 +231,8 @@ impl Bridge {
             .checked_add(1)
             .ok_or("Capture generation exhausted")?;
         s.size = Some((width, height));
+        s.approved_board = false;
+        s.active_fast_scope = 0;
         s.frame = None;
         s.last_source_timestamp = None;
         s.action = None;
@@ -201,6 +249,8 @@ impl Bridge {
                 return;
             }
             s.size = None;
+            s.approved_board = false;
+            s.active_fast_scope = 0;
             s.frame = None;
             s.error = Some(reason.chars().take(512).collect());
             self.changed.notify_all();
@@ -210,6 +260,8 @@ impl Bridge {
         if let Ok(mut s) = self.state.lock() {
             s.input = connected;
             if !connected {
+                s.approved_board = false;
+                s.active_fast_scope = 0;
                 s.size = None;
                 s.frame = None;
                 s.error = Some("Accessibility input disconnected; restart capture".into());
@@ -329,16 +381,22 @@ impl Bridge {
             .map_err(|_| "Android bridge unavailable")?;
         Self::check(&s, s.epoch)?;
         let revision = Arc::new(AtomicU64::new(s.overlay_revision));
+        let fast_scope = Arc::new(AtomicU64::new(0));
+        let fast_execution = Arc::new(AtomicBool::new(false));
         Ok((
             AndroidCapture {
                 bridge: self.clone(),
                 epoch: s.epoch,
                 revision: revision.clone(),
+                fast_scope: fast_scope.clone(),
+                fast_execution: fast_execution.clone(),
             },
             AndroidInput {
                 bridge: self.clone(),
                 epoch: s.epoch,
                 revision,
+                fast_scope,
+                fast_execution,
             },
         ))
     }
@@ -348,6 +406,7 @@ impl Bridge {
         Self::check(&s, epoch).ok()?;
         let overlay = s.overlay;
         let revision = s.overlay_revision;
+        Self::check_scope(&s, s.action.as_ref()?.fast_scope).ok()?;
         let a = s.action.as_mut()?;
         if a.sent || a.abandoned || a.outcome.is_some() {
             return None;
@@ -373,7 +432,8 @@ impl Bridge {
         };
         Self::check(&s, epoch).is_ok()
             && s.action.as_ref().is_some_and(|a| {
-                a.id == id
+                Self::check_scope(&s, a.fast_scope).is_ok()
+                    && a.id == id
                     && a.sent
                     && !a.abandoned
                     && a.outcome.is_none()
@@ -412,6 +472,7 @@ impl Bridge {
         &self,
         epoch: u64,
         revision: u64,
+        fast_scope: u64,
         start: Point,
         end: Point,
         milliseconds: u64,
@@ -423,6 +484,7 @@ impl Bridge {
             .lock()
             .map_err(|_| fail("Android bridge unavailable".into()))?;
         let (width, height) = Self::check(&s, epoch).map_err(fail)?;
+        Self::check_scope(&s, fast_scope).map_err(fail)?;
         if s.overlay_revision != revision {
             return Err(fail(
                 "Floating controls changed after observation; capture again".into(),
@@ -464,6 +526,7 @@ impl Bridge {
             abandoned: false,
             outcome: None,
             overlay_revision: revision,
+            fast_scope,
         });
         let deadline = Instant::now() + DEADLINE;
         loop {
@@ -473,7 +536,7 @@ impl Bridge {
                 .filter(|a| a.id == id)
                 .map(|a| a.sent)
                 .unwrap_or(true);
-            if let Err(e) = Self::check(&s, epoch) {
+            if let Err(e) = Self::check(&s, epoch).and_then(|_| Self::check_scope(&s, fast_scope)) {
                 Self::abandon_action(&mut s, id);
                 return Err(if sent {
                     InputError::Uncertain(e)
@@ -532,8 +595,41 @@ pub struct AndroidCapture {
     bridge: Arc<Bridge>,
     epoch: u64,
     revision: Arc<AtomicU64>,
+    fast_scope: Arc<AtomicU64>,
+    fast_execution: Arc<AtomicBool>,
+}
+impl Drop for AndroidCapture {
+    fn drop(&mut self) {
+        let scope = self.fast_scope.load(Ordering::Acquire);
+        if scope == 0 {
+            return;
+        }
+        if let Ok(mut state) = self.bridge.state.lock() {
+            if state.epoch == self.epoch && state.active_fast_scope == scope {
+                state.active_fast_scope = 0;
+            }
+        }
+    }
 }
 impl Capture for AndroidCapture {
+    fn enable_fresh_replies(&mut self) -> bool {
+        let Ok(mut s) = self.bridge.state.lock() else {
+            return false;
+        };
+        if Bridge::check(&s, self.epoch).is_err() || !s.approved_board || s.active_fast_scope != 0 {
+            return false;
+        }
+        s.active_fast_scope = s.board_scope;
+        self.fast_scope.store(s.board_scope, Ordering::Release);
+        true
+    }
+    fn has_fresh_replies(&self) -> bool {
+        self.fast_scope.load(Ordering::Acquire) != 0
+    }
+    fn set_fast_execution(&mut self, enabled: bool) {
+        self.fast_execution
+            .store(enabled && self.has_fresh_replies(), Ordering::Release);
+    }
     fn validate_board(&self, geometry: BoardGeometry) -> Result<(), String> {
         let s = self
             .bridge
@@ -541,6 +637,7 @@ impl Capture for AndroidCapture {
             .lock()
             .map_err(|_| "Android bridge unavailable")?;
         Bridge::check(&s, self.epoch)?;
+        Bridge::check_scope(&s, self.fast_scope.load(Ordering::Acquire))?;
         if s.overlay_revision != self.revision.load(Ordering::Acquire) {
             return Err("Floating controls changed during observation".into());
         }
@@ -587,6 +684,7 @@ impl AndroidCapture {
         let mut next_request = Instant::now();
         loop {
             Bridge::check(&s, self.epoch)?;
+            Bridge::check_scope(&s, self.fast_scope.load(Ordering::Acquire))?;
             if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
                 return Err("Board capture cancelled".into());
             }
@@ -644,8 +742,13 @@ pub struct AndroidInput {
     bridge: Arc<Bridge>,
     epoch: u64,
     revision: Arc<AtomicU64>,
+    fast_scope: Arc<AtomicU64>,
+    fast_execution: Arc<AtomicBool>,
 }
 impl Automation for AndroidInput {
+    fn fast_execution(&self) -> bool {
+        self.fast_execution.load(Ordering::Acquire)
+    }
     fn move_piece(
         &mut self,
         start: Point,
@@ -667,9 +770,10 @@ impl Automation for AndroidInput {
             self.bridge.stroke(
                 self.epoch,
                 self.revision.load(Ordering::Acquire),
+                self.fast_scope.load(Ordering::Acquire),
                 start,
                 end,
-                200,
+                if self.fast_execution() { 120 } else { 200 },
                 cancelled,
             )
         } else {
@@ -679,8 +783,11 @@ impl Automation for AndroidInput {
                 InputError::Uncertain(_) => error,
                 _ => InputError::Uncertain(error.to_string()),
             };
-            self.wait(Duration::from_millis(40), cancelled)
-                .map_err(after_dispatch)?;
+            self.wait(
+                Duration::from_millis(if self.fast_execution() { 20 } else { 40 }),
+                cancelled,
+            )
+            .map_err(after_dispatch)?;
             self.tap(end, cancelled).map_err(after_dispatch)
         }
     }
@@ -688,9 +795,10 @@ impl Automation for AndroidInput {
         self.bridge.stroke(
             self.epoch,
             self.revision.load(Ordering::Acquire),
+            self.fast_scope.load(Ordering::Acquire),
             point,
             point,
-            50,
+            if self.fast_execution() { 35 } else { 50 },
             cancelled,
         )
     }

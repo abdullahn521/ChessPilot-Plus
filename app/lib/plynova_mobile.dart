@@ -182,6 +182,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
               children: [
                 for (final entry in const {
                   'bullet': 'Bullet',
+                  'bullet_extreme': 'Bullet Extreme',
                   'blitz': 'Blitz',
                   'rapid': 'Rapid',
                 }.entries)
@@ -194,6 +195,8 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                   ),
               ],
             ),
+            if (profile == 'bullet_extreme')
+              const Text('Fast overlay: verified offline DroidFish only.'),
             Text(switch (search['search_mode']) {
               'depth' => 'Fixed depth · Advanced selection',
               'time' => 'Fixed time · Advanced selection',

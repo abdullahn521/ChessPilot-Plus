@@ -7,6 +7,24 @@ use jni::{
 use serde_json::json;
 use std::time::{Duration, Instant};
 #[no_mangle]
+pub extern "system" fn Java_io_github_otakuweber_chesspilot_PlatformBridge_approvedBoard(
+    _env: JNIEnv,
+    _this: JObject,
+    epoch: jlong,
+    approved: jboolean,
+) {
+    bridge().approved_board(epoch as u64, approved != 0);
+}
+#[no_mangle]
+pub extern "system" fn Java_io_github_otakuweber_chesspilot_PlatformBridge_fastFrames(
+    _env: JNIEnv,
+    _this: JObject,
+    epoch: jlong,
+) -> jboolean {
+    u8::from(bridge().fast_frames(epoch as u64))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_otakuweber_chesspilot_PlatformBridge_overlay(
     mut env: JNIEnv,
     _this: JObject,
