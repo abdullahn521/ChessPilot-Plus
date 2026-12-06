@@ -1,5 +1,5 @@
 //! Pillow-compatible RGB Lanczos/letterbox contract; see third_party/Pillow-LICENSE.txt.
-use std::f64::consts::PI;
+use std::{f64::consts::PI, sync::Arc};
 const INPUT_SIZE: usize = 640;
 const PRECISION: i64 = 1 << 22;
 
@@ -7,7 +7,7 @@ const PRECISION: i64 = 1 << 22;
 pub struct RgbFrame {
     width: usize,
     height: usize,
-    pixels: Vec<u8>,
+    pixels: Arc<Vec<u8>>,
 }
 impl RgbFrame {
     pub fn new(width: usize, height: usize, pixels: Vec<u8>) -> Result<Self, String> {
@@ -21,7 +21,7 @@ impl RgbFrame {
         Ok(Self {
             width,
             height,
-            pixels,
+            pixels: Arc::new(pixels),
         })
     }
     pub fn width(&self) -> usize {
@@ -31,15 +31,16 @@ impl RgbFrame {
         self.height
     }
     pub fn pixels(&self) -> &[u8] {
-        &self.pixels
+        self.pixels.as_slice()
     }
     pub fn mask(&mut self, rect: [usize; 4], value: u8) -> Result<(), String> {
         let [left, top, right, bottom] = rect;
         if left >= right || top >= bottom || right > self.width || bottom > self.height {
             return Err("Mask is outside the frame".into());
         }
+        let pixels = Arc::make_mut(&mut self.pixels);
         for y in top..bottom {
-            self.pixels[(y * self.width + left) * 3..(y * self.width + right) * 3].fill(value);
+            pixels[(y * self.width + left) * 3..(y * self.width + right) * 3].fill(value);
         }
         Ok(())
     }
@@ -71,19 +72,21 @@ impl RgbFrame {
             .ok_or("Resize intermediate exceeds frame limit")?;
         let mut horizontal = vec![0; intermediate * 3];
         if width == self.width {
-            horizontal.copy_from_slice(&self.pixels);
+            horizontal.copy_from_slice(self.pixels());
         } else {
-            for (x, (start, weights)) in coefficients(self.width, width).into_iter().enumerate() {
-                for y in 0..self.height {
-                    for channel in 0..3 {
-                        let sum = weights
-                            .iter()
-                            .enumerate()
-                            .fold(PRECISION / 2, |sum, (i, w)| {
-                                sum + self.pixels[(y * self.width + start + i) * 3 + channel] as i64
-                                    * w
-                            });
-                        horizontal[(y * width + x) * 3 + channel] = (sum >> 22).clamp(0, 255) as u8;
+            let coefficients = coefficients(self.width, width);
+            for (source, destination) in self.pixels.chunks_exact(self.width * 3)
+                .zip(horizontal.chunks_exact_mut(width * 3))
+            {
+                for ((start, weights), pixel) in coefficients.iter().zip(destination.chunks_exact_mut(3)) {
+                    let mut sum = [PRECISION / 2; 3];
+                    for (&weight, sample) in weights.iter().zip(source[*start * 3..].chunks_exact(3)) {
+                        sum[0] += i64::from(sample[0]) * weight;
+                        sum[1] += i64::from(sample[1]) * weight;
+                        sum[2] += i64::from(sample[2]) * weight;
+                    }
+                    for (value, sum) in pixel.iter_mut().zip(sum) {
+                        *value = (sum >> 22).clamp(0, 255) as u8;
                     }
                 }
             }
@@ -182,4 +185,42 @@ pub fn preprocess_image(frame: &RgbFrame) -> Result<(Vec<f32>, Letterbox), Strin
             scale,
         },
     ))
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    #[test]
+    fn frame_handoff_shares_pixels_and_overlay_mask_does_not_modify_original() {
+        let captured = RgbFrame::new(2, 2, vec![120; 12]).unwrap();
+        let mut for_detection = captured.clone();
+        assert_eq!(captured.pixels().as_ptr(), for_detection.pixels().as_ptr());
+        for_detection.mask([0, 0, 1, 1], 0).unwrap();
+        assert_eq!(&for_detection.pixels()[..6], &[0, 0, 0, 120, 120, 120]);
+        assert_eq!(captured.pixels(), &[120; 12]);
+    }
+
+    #[test]
+    fn cache_local_rgb_horizontal_pass_is_byte_identical_to_reference() {
+        for (source_width, destination_width) in [(192usize, 84usize), (37, 117), (1, 19)] {
+            let height = 9;
+            let data: Vec<u8> = (0..source_width * height * 3)
+                .map(|index| ((index * 193) ^ (index / 13)) as u8)
+                .collect();
+            let original = RgbFrame::new(source_width, height, data).unwrap();
+            let resized = original.resize(destination_width, height).unwrap();
+            for (x, (start, weights)) in coefficients(source_width, destination_width).iter().enumerate() {
+                for y in 0..height {
+                    for channel in 0..3 {
+                        let sum = weights.iter().enumerate().fold(PRECISION / 2, |sum, (i, weight)| {
+                            sum + i64::from(original.pixels()[(y * source_width + start + i) * 3 + channel]) * weight
+                        });
+                        assert_eq!(resized.pixels()[(y * destination_width + x) * 3 + channel],
+                            (sum >> 22).clamp(0, 255) as u8);
+                    }
+                }
+            }
+        }
+    }
 }
