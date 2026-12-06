@@ -2,8 +2,7 @@ name: PlyNova Review Preview ARM64
 
 on:
   push:
-    branches: [plynova-v2, plynova-v2-overlay-fix, dot/plynova-review-loop]
-  workflow_dispatch:
+    branches: [dot/plynova-review-preview]
 
 permissions:
   contents: read
