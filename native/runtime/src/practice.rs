@@ -351,11 +351,26 @@ mod paired_qualification {
                         }
                         extreme.practice_reply(&game.position, budget, &cancel)
                     } else {
-                        let fen = game.position.board().to_string();
-                        let field: Vec<_> = fen.split_ascii_whitespace().take(4).collect();
+                        let board = game.position.board();
+                        let fen = board.to_string();
+                        let field: Vec<_> = fen.split_ascii_whitespace().take(3).collect();
+                        // The chess crate's Display uses the pawn square. Standard FEN
+                        // and the legacy UCI validator require the passed-over square.
+                        let ep = board.en_passant().map_or_else(
+                            || "-".to_owned(),
+                            |pawn| {
+                                let rank = if board.side_to_move() == Color::White {
+                                    chess::Rank::Sixth
+                                } else {
+                                    chess::Rank::Third
+                                };
+                                chess::Square::make_square(rank, pawn.get_file()).to_string()
+                            },
+                        );
                         let fen = format!(
-                            "{} {} {}",
+                            "{} {} {} {}",
                             field.join(" "),
+                            ep,
                             game.halfmoves,
                             1 + game.position.history().len() / 2
                         );
