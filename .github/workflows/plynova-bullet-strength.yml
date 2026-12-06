@@ -18,7 +18,6 @@ jobs:
       BULLET_CLOCK: ${{ matrix.clock }}
       BULLET_SHARD: ${{ matrix.shard }}
       BULLET_REPORT: ${{ github.workspace }}/bullet-strength.jsonl
-      CHESSPILOT_LOG_DIR: ${{ runner.temp }}/bench-logs
     steps:
       - uses: actions/checkout@v4
       - name: Pin the actual app engine revision
@@ -29,6 +28,7 @@ jobs:
           engine="$RUNNER_TEMP/stockfish/stockfish-linux-x86-64-universal"
           echo "f444a70f0df3072b543cb58c45e48d96126095b67a294eb27bf8688985f40761  $engine" | sha256sum --check
           echo "CHESSPILOT_STOCKFISH=$engine" >> "$GITHUB_ENV"
+          echo "CHESSPILOT_LOG_DIR=$RUNNER_TEMP/bench-logs" >> "$GITHUB_ENV"
       - name: Play both sides of ten independent opening pairs
         run: cargo test --locked --release --manifest-path native/Cargo.toml -p chesspilot-runtime --lib paired_bullet_extreme_strength -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
