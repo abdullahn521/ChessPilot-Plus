@@ -211,6 +211,62 @@ pub fn placement(fen: &str) -> &str {
     fen.split_ascii_whitespace().next().unwrap_or_default()
 }
 
+/// Recover only an exact, unique legal successor, never infer the turn from colour choice.
+pub(crate) fn single_legal_successor(before: &str, observed: &str) -> Option<String> {
+    use chess::{Board, MoveGen, Piece};
+    let mut fields = before.split_ascii_whitespace();
+    let position = fields.next()?;
+    let turn = fields.next()?;
+    fields.next()?;
+    fields.next()?;
+    let half = fields.next()?.parse::<u32>().ok()?;
+    let full = fields.next()?.parse::<u32>().ok()?;
+    let observed = placement(observed);
+    if position == observed {
+        return None;
+    }
+    let board = before.parse::<Board>().ok()?;
+    let mut matched = None;
+    for mv in MoveGen::new_legal(&board) {
+        let next = board.make_move_new(mv);
+        let generated = next.to_string();
+        if placement(&generated) != observed {
+            continue;
+        }
+        if matched.is_some() {
+            return None;
+        }
+        let pawn = board.piece_on(mv.get_source()) == Some(Piece::Pawn);
+        let capture = board.piece_on(mv.get_dest()).is_some();
+        let half = if pawn || capture {
+            0
+        } else {
+            half.checked_add(1)?
+        };
+        let full = if turn == "b" {
+            full.checked_add(1)?
+        } else {
+            full
+        };
+        // chess::Board displays the EP pawn square, while FEN uses the passed-over square.
+        let mut generated = generated.split_ascii_whitespace();
+        let (position, turn, rights) = (generated.next()?, generated.next()?, generated.next()?);
+        let ep = next.en_passant().map_or_else(
+            || "-".into(),
+            |pawn| {
+                let rank = if turn == "w" {
+                    chess::Rank::Sixth
+                } else {
+                    chess::Rank::Third
+                };
+                chess::Square::make_square(rank, pawn.get_file()).to_string()
+            },
+        );
+        matched = Some(format!("{position} {turn} {rights} {ep} {half} {full}"));
+    }
+    matched
+}
+
 fn orient(
     raw: &RawObservation,
     confirmed: Option<&str>,
@@ -218,9 +274,13 @@ fn orient(
     let mut board = detect_board(Color::White, &raw.boxes)
         .map_err(|issue| format!("{}: {issue}", issue.code()))?;
     let rotated = flip_board(&board.fen)?;
+    let baseline = confirmed
+        .filter(|value| !value.is_empty())
+        .unwrap_or(INITIAL);
     let trusted = |fen: &str| {
         placement(fen) == placement(INITIAL)
-            || confirmed.is_some_and(|value| placement(value) == placement(fen))
+            || placement(baseline) == placement(fen)
+            || single_legal_successor(baseline, fen).is_some()
     };
     let orientation = match (trusted(&board.fen), trusted(&rotated)) {
         (true, false) => Some(Color::White),
@@ -344,13 +404,31 @@ mod tests {
         assert_eq!(flipped.1, Some(Color::Black));
         assert_eq!(placement(&normal.0.fen), placement(&flipped.0.fen));
 
-        let middle = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        let middle = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
         let rotated = raw(&flip_board(middle).unwrap());
         assert_eq!(orient(&rotated, None).unwrap().unwrap().1, None);
         assert_eq!(
             orient(&rotated, Some(middle)).unwrap().unwrap().1,
             Some(Color::Black)
         );
+    }
+
+    #[test]
+    fn legal_successor_orientation_and_en_passant_metadata() {
+        let first = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        for (fen, expected) in [
+            (first.into(), Color::White),
+            (flip_board(first).unwrap(), Color::Black),
+        ] {
+            let (board, side) = orient(&raw(&fen), None).unwrap().unwrap();
+            assert_eq!(side, Some(expected));
+            assert_eq!(placement(&board.fen), placement(first));
+        }
+        let before = "4k3/3p4/8/4P3/8/8/8/4K3 b - - 12 24";
+        let after = "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 25";
+        let derived = single_legal_successor(before, after).unwrap();
+        assert_eq!(derived, after);
+        assert!(single_legal_successor(&derived, "4k3/8/3P4/8/8/8/8/4K3").is_some());
     }
 
     #[test]

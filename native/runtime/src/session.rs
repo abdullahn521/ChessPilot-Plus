@@ -796,7 +796,10 @@ impl Session {
                 if mode == ScanMode::ConfirmRestart && !state.new_game_hint {
                     return Err("There is no pending new game to confirm".into());
                 }
-                (state.game.last_fen.clone(), state.calibration)
+                (
+                    state.history_valid.then(|| state.game.last_fen.clone()),
+                    state.calibration,
+                )
             };
             let mut vision = lock(&session.vision);
             let reader = vision.as_mut().ok_or("Board detector is unavailable")?;
@@ -809,7 +812,7 @@ impl Session {
             let (board, orientation, source) = recognition::stable_board(
                 &mut capture,
                 reader,
-                Some(&previous),
+                previous.as_deref(),
                 &session.cancelled,
                 Instant::now() + Duration::from_secs(3),
             )?;
@@ -936,13 +939,27 @@ impl Session {
                     .observed(Outcome::Restart, observation, message);
                 return Ok(());
             }
-        } else if state.history_valid
-            && bottom.is_some()
-            && placement(&previous) == placement(&board.fen)
-        {
-            Some(previous.clone())
         } else if initial {
-            Some(INITIAL.into())
+            Some(
+                if state.history_valid && placement(&previous) == placement(INITIAL) {
+                    previous.clone()
+                } else {
+                    INITIAL.into()
+                },
+            )
+        } else if bottom.is_some() && state.orientation.is_none_or(|known| Some(known) == bottom) {
+            if state.history_valid && !previous.is_empty() {
+                if placement(&previous) == placement(&board.fen) {
+                    Some(previous.clone())
+                } else {
+                    recognition::single_legal_successor(&previous, &board.fen)
+                }
+            } else if previous.is_empty() {
+                recognition::single_legal_successor(INITIAL, &board.fen)
+            } else {
+                // An interrupted or invalidated session is not a fresh opening.
+                None
+            }
         } else {
             None
         };
@@ -959,6 +976,8 @@ impl Session {
             )?;
             if untracked {
                 state.history.finish(None);
+            } else if previous.is_empty() && !initial {
+                state.rule50_known = true;
             }
             state.orientation = bottom;
             if state.bottom_convention
@@ -2012,6 +2031,61 @@ mod tests {
             height: 2400,
         };
         (board, source)
+    }
+
+    #[test]
+    fn first_move_and_legal_reply_preserve_confirmation_without_review() {
+        const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        const AFTER_E5: &str = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+        for from_opening in [true, false] {
+            let session = Session::default();
+            let (board, source) = midgame_observation();
+            let mut state = lock(&session.state);
+            state.capture_ready = true;
+            state.game.color_indicator = Some(Color::White);
+            let observation = |fen: &str| Observation {
+                board: chesspilot_core::detection::DetectedBoard {
+                    geometry: board.geometry,
+                    // The detector's remaining FEN fields are not authoritative.
+                    fen: format!("{} w - - 0 1", crate::recognition::placement(fen)),
+                },
+                source,
+                orientation: Some(Color::White),
+            };
+            if from_opening {
+                session
+                    .accept_scan(
+                        &mut state,
+                        ScanMode::Manual,
+                        observation(crate::recognition::INITIAL),
+                    )
+                    .unwrap();
+            }
+            session
+                .accept_scan(&mut state, ScanMode::Manual, observation(AFTER_E4))
+                .unwrap();
+            assert!(state.turn_confirmed);
+            assert!(state.rule50_known);
+            assert_eq!(recognition_action(&state), "reset");
+            assert!(state.game.last_fen.ends_with("b KQkq - 0 1"));
+            session
+                .accept_scan(&mut state, ScanMode::Auto, observation(AFTER_E5))
+                .unwrap();
+            assert!(state.turn_confirmed);
+            assert_eq!(recognition_action(&state), "reset");
+            assert!(state.game.last_fen.ends_with("w KQkq - 0 2"));
+            let previous = state.game.last_fen.clone();
+            session
+                .accept_scan(
+                    &mut state,
+                    ScanMode::Manual,
+                    observation("4k3/7p/8/8/4P3/8/P7/4K3 w - - 0 1"),
+                )
+                .unwrap();
+            assert_eq!(recognition_action(&state), "reset_context");
+            assert!(!state.turn_confirmed);
+            assert_eq!(state.game.last_fen, previous);
+        }
     }
 
     #[test]

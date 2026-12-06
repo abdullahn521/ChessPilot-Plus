@@ -486,7 +486,8 @@ internal class PhoneOverlay(
             }
         }.apply { background = ripple(TILE, ACTIVE) }
         root.addView(panelRow(checkNotNull(side), checkNotNull(reset), chevron))
-        root.addView(panelRow(checkNotNull(play), checkNotNull(auto)))
+        val minimise = icon(R.drawable.ic_overlay_minimise, "Minimise PlyNova controls") { toggle() }
+        root.addView(panelRow(checkNotNull(play), checkNotNull(auto), minimise))
         strip = TextView(service).apply {
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END

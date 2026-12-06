@@ -59,8 +59,16 @@ class OverlayInteractionTest {
                     """))
                 }
             }
-            val button = label(instrument, "Expand PlyNova Intelligence")
             val target = (48 * context.resources.displayMetrics.density).roundToInt()
+            val minimise = label(instrument, "Minimise PlyNova controls")
+            assertTrue("Minimise retains a 48dp touch target",
+                minimise.width() >= target && minimise.height() >= target)
+            tap(instrument, minimise)
+            label(instrument, "Expand PlyNova controls")
+            assertTrue(find(instrument, "Minimise PlyNova controls", false) == null)
+            tap(instrument, label(instrument, "Expand PlyNova controls"))
+            label(instrument, "Minimise PlyNova controls")
+            val button = label(instrument, "Expand PlyNova Intelligence")
             assertTrue("Chevron touch target was $button at density-scaled target $target",
                 button.width() >= target && button.height() >= target)
             photograph(instrument, "overlay-closed")
