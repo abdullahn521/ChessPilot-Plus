@@ -681,7 +681,12 @@ impl AndroidCapture {
         let revision = previous
             .map(|frame| frame.revision)
             .unwrap_or(s.overlay_revision);
-        let mut next_request = Instant::now();
+        let started = Instant::now();
+        // Delivery sequence alone cannot exclude a pre-search ImageReader buffer
+        // still crossing JNI when the final board check started.
+        let fresh_since = (cancelled.is_some() && previous.is_none()).then_some(started);
+        let mut next_request = started;
+        let mut requests = 0;
         loop {
             Bridge::check(&s, self.epoch)?;
             Bridge::check_scope(&s, self.fast_scope.load(Ordering::Acquire))?;
@@ -696,10 +701,16 @@ impl AndroidCapture {
             }
             let now = Instant::now();
             if now >= deadline {
+                log::warn!(target:"capture",
+                    "frame_timeout epoch={} revision={} minimum_seq={:?} latest_seq={} source_ts_ns={:?} age_ms={:?} requests={} wait_ms={}",
+                    self.epoch, revision, minimum, s.frame_sequence, s.last_source_timestamp,
+                    s.frame.as_ref().map(|frame| frame.at.elapsed().as_millis()),
+                    requests, started.elapsed().as_millis());
                 return Err("No fresh Android capture frame received".into());
             }
             if let Some(frame) = &s.frame {
                 if frame.at.elapsed() <= Duration::from_millis(500)
+                    && fresh_since.is_none_or(|start| frame.at >= start)
                     && minimum.is_none_or(|id| frame.sequence > id)
                 {
                     self.revision.store(s.overlay_revision, Ordering::Release);
@@ -723,6 +734,7 @@ impl AndroidCapture {
                 }
             }
             if now >= next_request {
+                requests += 1;
                 s.frame_requested = true;
                 next_request = now + Duration::from_millis(250);
             }

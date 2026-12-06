@@ -497,3 +497,28 @@ fn fast_overlay_is_pinned_to_the_approved_capture_and_cancels_queued_gestures() 
         "Returning cannot revive the old session"
     );
 }
+
+#[test]
+fn delayed_delivery_cannot_satisfy_a_new_pre_input_capture() {
+    let (bridge, epoch) = ready();
+    let (mut capture, _) = bridge.open().unwrap();
+    let deadline = Instant::now() + Duration::from_millis(500);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while !bridge.take_frame_request(epoch) {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            // Delivered after the request, but acquired before it.
+            bridge
+                .frame(
+                    epoch,
+                    RgbFrame::new(100, 100, vec![0; 30_000]).unwrap(),
+                    Duration::from_millis(200),
+                )
+                .unwrap();
+        });
+        let result = capture.capture_fresh(None, deadline, &AtomicBool::new(false));
+        assert!(result.is_err(), "queued pre-request image accepted");
+    });
+}
