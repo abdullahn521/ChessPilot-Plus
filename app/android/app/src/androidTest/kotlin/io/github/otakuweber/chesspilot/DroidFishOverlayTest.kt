@@ -90,18 +90,26 @@ class DroidFishOverlayTest {
 
     private fun finishDroidFishTour(automation: UiAutomation) {
         val titles = listOf("Left Menu","Right Menu","Chess Board","Buttons","Move List","Analysis information")
-        SystemClock.sleep(600)
-        repeat(12) {
-            val root = automation.rootInActiveWindow ?: return
-            val stage = titles.firstOrNull { find(root,it) != null } ?: return
-            val area = Rect().apply(root::getBoundsInScreen)
-            // The upstream tutorial advances when tapping outside its highlighted control.
-            val x = area.centerX()
-            val y = area.top + area.height() * (if (stage == "Analysis information") 12 else 80) / 100
-            tapBounds(automation,Rect(x-1,y-1,x+1,y+1))
-            SystemClock.sleep(450)
+        // DroidFish closes its first-run tour on configuration changes. Exercise that
+        // normal UI path on the isolated emulator, before MediaProjection captures.
+        val initial = automation.rootInActiveWindow?.let { node ->
+            Rect().apply(node::getBoundsInScreen)
         }
-        error("DroidFish's first launch tour did not close")
+        if (initial != null && initial.height() > initial.width()) {
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90))
+            await("DroidFish did not relayout horizontally") {
+                val node = automation.rootInActiveWindow
+                node != null && node.packageName == "org.petero.droidfish" &&
+                    Rect().apply(node::getBoundsInScreen).let { it.width() > it.height() }
+            }
+        }
+        check(automation.setRotation(UiAutomation.ROTATION_FREEZE_0))
+        await("DroidFish did not return to portrait without its tour") {
+            val root = automation.rootInActiveWindow
+            root != null && root.packageName == "org.petero.droidfish" &&
+                Rect().apply(root::getBoundsInScreen).let { it.height() > it.width() } &&
+                titles.none { title -> find(root, title) != null }
+        }
     }
 
     private fun shell(automation: UiAutomation, command: String) {
