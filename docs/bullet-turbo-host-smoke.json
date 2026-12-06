@@ -1,0 +1,261 @@
+{
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "machine": "x86_64",
+  "profiles": [
+    {
+      "engine": "Stockfish 19",
+      "executable_sha256": "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19",
+      "ready_ns": 318132362
+    },
+    {
+      "engine": "Stockfish dev-20261130-96b1f64e",
+      "executable_sha256": "f444a70f0df3072b543cb58c45e48d96126095b67a294eb27bf8688985f40761",
+      "ready_ns": 219987531
+    }
+  ],
+  "candidate_cap_ms": 35,
+  "probes": {
+    "baseline": {
+      "first_request_ns": 41813651,
+      "hit_lookup_with_legality_ns": {
+        "n": 1000,
+        "median": 31963.0,
+        "p95": 74853,
+        "p99": 174763,
+        "maximum": 433394
+      },
+      "miss_lookup_ns": {
+        "n": 1000,
+        "median": 27577.0,
+        "p95": 54923,
+        "p99": 126111,
+        "maximum": 268285
+      },
+      "direct_board_push_ns": {
+        "n": 1000,
+        "median": 3245.0,
+        "p95": 5448,
+        "p99": 23816,
+        "maximum": 131328
+      }
+    },
+    "candidate": {
+      "first_request_ns": 44316657,
+      "hit_lookup_with_legality_ns": {
+        "n": 1000,
+        "median": 31227.0,
+        "p95": 47212,
+        "p99": 90576,
+        "maximum": 137397
+      },
+      "miss_lookup_ns": {
+        "n": 1000,
+        "median": 27031.0,
+        "p95": 42684,
+        "p99": 87572,
+        "maximum": 319192
+      },
+      "direct_board_push_ns": {
+        "n": 1000,
+        "median": 3025.0,
+        "p95": 4236,
+        "p99": 6540,
+        "maximum": 71057
+      }
+    }
+  },
+  "results": {
+    "unfinished": 6
+  },
+  "games": [
+    {
+      "white": "baseline",
+      "black": "candidate",
+      "outcome": "*",
+      "opening": "e4 e5 Nf3 Nc6 Bb5 a6",
+      "clocks": [
+        54.427235866,
+        59.811840661999994
+      ],
+      "flags": [
+        0,
+        0
+      ],
+      "deadline_misses": [
+        0,
+        0
+      ],
+      "clock": "1+0",
+      "pair": 0
+    },
+    {
+      "white": "candidate",
+      "black": "baseline",
+      "outcome": "*",
+      "opening": "e4 e5 Nf3 Nc6 Bb5 a6",
+      "clocks": [
+        54.008935177,
+        59.81494162900001
+      ],
+      "flags": [
+        0,
+        0
+      ],
+      "deadline_misses": [
+        0,
+        0
+      ],
+      "clock": "1+0",
+      "pair": 0
+    },
+    {
+      "white": "baseline",
+      "black": "candidate",
+      "outcome": "*",
+      "opening": "e4 e5 Nf3 Nc6 Bb5 a6",
+      "clocks": [
+        54.966348062,
+        64.810950866
+      ],
+      "flags": [
+        0,
+        0
+      ],
+      "deadline_misses": [
+        0,
+        0
+      ],
+      "clock": "1+1",
+      "pair": 0
+    },
+    {
+      "white": "candidate",
+      "black": "baseline",
+      "outcome": "*",
+      "opening": "e4 e5 Nf3 Nc6 Bb5 a6",
+      "clocks": [
+        55.904255021000004,
+        64.814743627
+      ],
+      "flags": [
+        0,
+        0
+      ],
+      "deadline_misses": [
+        0,
+        0
+      ],
+      "clock": "1+1",
+      "pair": 0
+    },
+    {
+      "white": "baseline",
+      "black": "candidate",
+      "outcome": "*",
+      "opening": "e4 e5 Nf3 Nc6 Bb5 a6",
+      "clocks": [
+        109.86915882100001,
+        124.813946813
+      ],
+      "flags": [
+        0,
+        0
+      ],
+      "deadline_misses": [
+        0,
+        0
+      ],
+      "clock": "2+1",
+      "pair": 0
+    },
+    {
+      "white": "candidate",
+      "black": "baseline",
+      "outcome": "*",
+      "opening": "e4 e5 Nf3 Nc6 Bb5 a6",
+      "clocks": [
+        110.313295169,
+        124.816081505
+      ],
+      "flags": [
+        0,
+        0
+      ],
+      "deadline_misses": [
+        0,
+        0
+      ],
+      "clock": "2+1",
+      "pair": 0
+    }
+  ],
+  "local_latency": {
+    "baseline": {
+      "uci_response_ns": {
+        "n": 30,
+        "median": 1906374635.0,
+        "p95": 4901973599,
+        "p99": 5376370327,
+        "maximum": 5376370327
+      },
+      "legal_validation_ns": {
+        "n": 30,
+        "median": 21983.0,
+        "p95": 105479,
+        "p99": 280534,
+        "maximum": 280534
+      },
+      "board_commit_ns": {
+        "n": 30,
+        "median": 9404.5,
+        "p95": 17977,
+        "p99": 29595,
+        "maximum": 29595
+      },
+      "local_pipeline_ns": {
+        "n": 30,
+        "median": 1906402642.0,
+        "p95": 4901999098,
+        "p99": 5376399120,
+        "maximum": 5376399120
+      }
+    },
+    "candidate": {
+      "uci_response_ns": {
+        "n": 30,
+        "median": 36015291.0,
+        "p95": 44365037,
+        "p99": 44886725,
+        "maximum": 44886725
+      },
+      "legal_validation_ns": {
+        "n": 30,
+        "median": 21072.0,
+        "p95": 60080,
+        "p99": 174853,
+        "maximum": 174853
+      },
+      "board_commit_ns": {
+        "n": 30,
+        "median": 9264.5,
+        "p95": 23465,
+        "p99": 26420,
+        "maximum": 26420
+      },
+      "local_pipeline_ns": {
+        "n": 30,
+        "median": 36099588.0,
+        "p95": 44393970,
+        "p99": 44939975,
+        "maximum": 44939975
+      }
+    }
+  },
+  "completed_game_count": 0,
+  "minimum_200_completed": false,
+  "limits": [
+    "Host only, no Android rendering, thermal or screen capture metrics",
+    "Cache retrieval probe is separate from cold-search clock matches",
+    "Repeated openings are paired but are not independent strength samples"
+  ]
+}
