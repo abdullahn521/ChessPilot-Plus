@@ -399,9 +399,19 @@ fn played(state: &mut State, outcome: MoveOutcome) -> Result<(), String> {
                     .color_indicator
                     .map(|color| color.fen().to_owned()),
             );
+            // A fast opponent can reply before the first post-input frame.
+            // Verification allows that exact legal successor of our own move.
+            let own_fen = outcome
+                .analysis
+                .updated_fen
+                .as_deref()
+                .unwrap_or(&position.fen);
             state
                 .history
-                .observe(&state.game.last_fen, &position.fen, Some(&outcome.analysis));
+                .observe(&state.game.last_fen, own_fen, Some(&outcome.analysis));
+            if own_fen != position.fen {
+                state.history.observe(own_fen, &position.fen, None);
+            }
         }
         confirm(state, position)?;
         let value = outcome.analysis.best_move.as_deref().unwrap_or("");
@@ -2127,6 +2137,56 @@ mod tests {
             assert_eq!(session.snapshot()["kingside"], true);
             assert_eq!(session.snapshot()["queenside"], true);
         }
+    }
+    #[test]
+    fn quick_verified_opponent_reply_preserves_both_plies() {
+        let mut state = State::default();
+        let geometry = chesspilot_core::board::BoardGeometry::new(0., 0., 80.).unwrap();
+        let source = CaptureBounds {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 800,
+        };
+        confirm(
+            &mut state,
+            KnownPosition {
+                fen: crate::recognition::INITIAL.into(),
+                geometry,
+                source,
+            },
+        )
+        .unwrap();
+        let after_own = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        let after_reply = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+        let analysis = Analysis {
+            best_move: Some("e2e4".into()),
+            updated_fen: Some(after_own.into()),
+            score: None,
+            depth: 12,
+            stopped: false,
+            metrics: Default::default(),
+            ponder_move: None,
+        };
+        played(
+            &mut state,
+            MoveOutcome {
+                analysis,
+                confirmed_fen: Some(after_reply.into()),
+                geometry,
+                source,
+            },
+        )
+        .unwrap();
+        let moves = state.history.recent_moves();
+        assert_eq!(
+            moves
+                .iter()
+                .map(|m| m["san"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["e4", "e5"]
+        );
+        assert_eq!(state.game.last_fen, after_reply);
     }
     #[test]
     fn game_results_preserve_readiness_and_only_reset_for_a_new_game() {

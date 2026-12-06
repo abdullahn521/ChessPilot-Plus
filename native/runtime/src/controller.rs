@@ -909,7 +909,7 @@ pub fn play_position(
         fields.join(" ")
     };
     check(cancelled)?;
-    let analysis = engine
+    let mut analysis = engine
         .analyze(settings.depth, &fen, cancelled, &mut |analysis| {
             progress(Progress::Analysis(analysis.clone()))
         })
@@ -1050,6 +1050,7 @@ pub fn play_position(
         validation_ms,
         confirmed_ms: recognition_ms + response_start.elapsed().as_millis() as u64,
     });
+    analysis.updated_fen = Some(canonical_expected);
     Ok(MoveOutcome {
         confirmed_fen: Some(confirmed_fen),
         geometry: current.board.geometry,
