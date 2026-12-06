@@ -7,6 +7,14 @@ license = "MIT"
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+human-gm-qualification = []
+
+[[bin]]
+name = "maia_probe"
+path = "src/bin/maia_probe.rs"
+required-features = ["human-gm-qualification"]
+
 [dependencies]
 chesspilot-core = { path = "../core" }
 serde_json = "=1.0.154"

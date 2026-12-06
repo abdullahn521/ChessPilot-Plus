@@ -10,6 +10,9 @@ mod history;
 pub mod installer;
 mod intelligence;
 pub mod local_bullet;
+mod onnx_runtime;
+#[cfg(any(test, feature = "human-gm-qualification"))]
+pub mod human_gm;
 mod practice;
 mod preferences;
 mod recognition;

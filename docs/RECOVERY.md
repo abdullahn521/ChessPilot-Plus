@@ -232,3 +232,13 @@ The same archived job ended with recent_moves empty after e4/e5: verify_fresh_mo
 Full regression caught a reporting error in the initial history fix: an existing test requires the search result's FEN to retain the actual engine settings, which can disable castling even when the canonical board retains those rights. Added a distinct optional verified intermediate position to MoveOutcome; game history uses it only when both moves were seen together. The engine-reported FEN is preserved. Added an explicit monotonic-source timestamp pair for confirmation of such a reply. Keep the unchanged castling regression.
 
 Android run 47687356063 achieved all three plies and passed on the DroidFish test. The uncut video shows e4, ...e5 and Nf3. Frame 6 is the first visible black pawn motion (4.446933 s); frame 15 is the first visible white knight motion (7.330800 s), a 2.883867 s response. The Stockfish decision itself took 251 ms (18:55:24.325 to .576 UTC). Run 47687467489 on the castling metadata correction did not consistently reproduce the pass: e4 and ...Nf6 appeared, but post-input confirmation exceeded its bounded window; three observations aged 492, 1293 and 1180 ms by inference completion. Keep the 500 ms freshness rejection. On the scoped Android path drop superseded images before expensive full-resolution RGBA to RGB conversion when the native reader has no pending demand. Continue acquiring and closing ImageReader buffers, wake on ordinary live frames, retain static-display refresh requests, and recheck freshness/source/geometry before accepting observations. Rerun exact revised branch. No phone measurement.
+
+## Human GM qualification branch
+
+Isolated feature branch starts at the external-board recognition checkpoint
+`a5c70fa`. Its Android test 47688495002 is still red during move verification.
+No merge, Android engine selection change, published APK, signing-key change or
+replacement of 2.0.5. The 23M/5M reference graphs that repeat one frame do not
+qualify. This branch adds a true-history native model contract, legal-position
+decision and conditional-reply code, and a host qualification entry point. See
+`docs/HUMAN_GM.md` and `tool/maia` for qualification and remaining gates.

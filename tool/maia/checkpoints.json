@@ -1,0 +1,14 @@
+{
+  "5m": {
+    "repo": "UofTCSSLab/Maia3-5M",
+    "revision": "b6559de2398d7140b985f28fd2c19fb5e47ddabe",
+    "filename": "maia3-5m.pt",
+    "sha256": "ba14208b2992d85502f5fb501934abf6aaaeb355e9f3fdf90e326911f562524f"
+  },
+  "23m": {
+    "repo": "UofTCSSLab/Maia3-23M",
+    "revision": "51a0145a8178046f7de23119160b136672deeb2b",
+    "filename": "maia3-23m.pt",
+    "sha256": "bce6cd1af5f0399ac7eed33fabb7a6a2ef6193662c2740f262bf93af7bfb3569"
+  }
+}
