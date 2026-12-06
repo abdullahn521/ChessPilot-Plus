@@ -134,6 +134,7 @@ impl Default for State {
 pub struct Session {
     state: Mutex<State>,
     engine: Mutex<Option<EngineService>>,
+    practice: crate::practice::Practice,
     vision: Mutex<Option<BoardReader<OnnxPredictor>>>,
     cancelled: AtomicBool,
     closed: AtomicBool,
@@ -152,6 +153,7 @@ impl Default for Session {
         Self {
             state: Mutex::new(State::default()),
             engine: Mutex::new(None),
+            practice: crate::practice::Practice::default(),
             vision: Mutex::new(None),
             cancelled: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -819,7 +821,10 @@ impl Session {
     }
     pub fn authorize_game(&self) -> Result<(), String> {
         let mut state = lock(&self.state);
-        if matches!(state.operation, Some("play" | "auto" | "reload_auto")) {
+        if matches!(
+            state.operation,
+            Some("play" | "auto" | "reload_auto" | "bullet_practice")
+        ) {
             return Err("Stop before authorizing a new shared board".into());
         }
         state.authorized_game = true;
@@ -1126,6 +1131,7 @@ impl Session {
         s.tablebase.clear_position();
         s.intelligence.clear_position();
         self.cancel();
+        self.practice.stop();
         self.generation.fetch_add(1, Ordering::AcqRel);
         s.auto_mode = false;
         if s.search_phase == Some("searching") {
@@ -1173,6 +1179,11 @@ impl Session {
             }
             if state.busy {
                 return Err("A native operation is already running".into());
+            }
+            if operation == "bullet_practice" && (!state.engine_ready || state.capture_ready) {
+                return Err(
+                    "Initialize Stockfish and turn off screen sharing to use local practice".into(),
+                );
             }
             if scanning && (!state.capture_ready || !state.authorized_game) {
                 return Err("Share a permitted board before scanning".into());
@@ -1299,6 +1310,140 @@ impl Session {
             }
         }
     }
+    pub(crate) fn practice_status(&self) -> Value {
+        self.practice.status()
+    }
+
+    pub(crate) fn practice_stop(&self) {
+        let mut state = lock(&self.state);
+        if state.operation == Some("bullet_practice") {
+            self.stop_locked(&mut state);
+        }
+    }
+
+    pub(crate) fn practice_play(&self, game_id: u64, ply: u64, uci: &str) -> Result<(), String> {
+        if !uci.is_ascii() || !(4..=5).contains(&uci.len()) {
+            return Err("Invalid move".into());
+        }
+        let mv = uci
+            .parse::<chess::ChessMove>()
+            .map_err(|_| "Invalid move")?;
+        let mut slot = self.practice.lock();
+        let game = slot.as_mut().ok_or("Start a local game first")?;
+        if self.cancelled.load(Ordering::Acquire)
+            || game.id != game_id
+            || game.side() != game.human
+            || game.position.history().len() as u64 != ply
+            || !game.apply(mv, std::time::Instant::now())
+        {
+            return Err("Not a legal move in the current position".into());
+        }
+        self.practice.moved.notify_one();
+        Ok(())
+    }
+
+    pub(crate) fn practice_start(
+        self: &Arc<Self>,
+        black: bool,
+        base: u64,
+        increment: u64,
+    ) -> Result<u64, String> {
+        if !matches!((base, increment), (60, 0) | (60, 1) | (120, 1)) {
+            return Err("Unsupported Bullet clock".into());
+        }
+        let game_id = self.practice.serial.fetch_add(1, Ordering::Relaxed) + 1;
+        self.launch("bullet_practice", move |session, id| {
+            use std::time::Instant;
+            {
+                let mut slot = session.practice.lock();
+                if session.cancelled.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                *slot = Some(crate::practice::Game::new(
+                    game_id,
+                    if black {
+                        chess::Color::Black
+                    } else {
+                        chess::Color::White
+                    },
+                    base,
+                    increment,
+                ));
+            }
+            loop {
+                let (position, started, budget) = {
+                    let mut slot = session.practice.lock();
+                    loop {
+                        let Some(game) = slot.as_mut() else {
+                            return Ok(());
+                        };
+                        game.check_clock();
+                        if game.result.is_some() || session.cancelled.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
+                        if game.side() != game.human {
+                            break (game.position.clone(), game.turn_started, game.budget());
+                        }
+                        let remaining = game.remaining();
+                        slot = session
+                            .practice
+                            .moved
+                            .wait_timeout(slot, remaining)
+                            .unwrap_or_else(|error| error.into_inner())
+                            .0;
+                    }
+                };
+                let analysed = {
+                    let mut engine = lock(&session.engine);
+                    let dispatched = Instant::now();
+                    let engine = engine.as_mut().ok_or("Stockfish is unavailable")?;
+                    let analysis = if budget.search.is_zero() {
+                        Err(std::io::Error::other("No time left to search"))
+                    } else {
+                        engine.practice_reply(&position, budget.search, &session.cancelled)
+                    };
+                    (dispatched, Instant::now(), analysis)
+                };
+                let (dispatched, finished, analysis) = analysed;
+                let mut slot = session.practice.lock();
+                let game = slot.as_mut().ok_or("Local game ended")?;
+                if session.cancelled.load(Ordering::Acquire)
+                    || session.generation.load(Ordering::Acquire) != id
+                    || game.position != position
+                {
+                    return Ok(());
+                }
+                game.check_clock();
+                if game.result.is_some() {
+                    return Ok(());
+                }
+                let (analysis, cached) = match analysis {
+                    Ok(result) => result,
+                    Err(err) => {
+                        game.end("Stockfish could not complete a reply");
+                        return Err(err.to_string());
+                    }
+                };
+                let mv = analysis.best_move.as_deref().and_then(|mv| mv.parse().ok());
+                if !mv.is_some_and(|mv| game.apply(mv, Instant::now())) {
+                    game.end("Stockfish did not return a legal reply");
+                    return Ok(());
+                }
+                game.reply = Some(json!({
+                    "dispatch_us":dispatched.duration_since(started).as_micros(),
+                    "search_us":if cached { 0 } else { finished.duration_since(dispatched).as_micros() },
+                    "lookup_us":cached.then(|| finished.duration_since(dispatched).as_micros()),
+                    "total_us":started.elapsed().as_micros(),
+                    "depth":analysis.depth,
+                    "score":score(analysis.score),
+                    "source":if cached { "Exact opening cache" } else { "Stockfish local" },
+                    "pondering":false,
+                }));
+            }
+        })?;
+        Ok(game_id)
+    }
+
     pub fn initialize_engine(self: &Arc<Self>, args: &Value) -> Result<(), String> {
         self.initialize(args, false)
     }

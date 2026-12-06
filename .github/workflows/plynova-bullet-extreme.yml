@@ -1,0 +1,119 @@
+name: PlyNova Bullet Preview ARM64
+
+on:
+  push:
+    branches: [dot/plynova-bullet-extreme]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bullet-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: 1.92.0
+      CHESSPILOT_LOG_DIR: ${{ github.workspace }}/native/target/ci-logs
+      CHESSPILOT_LIBRARY_PATH: ${{ github.workspace }}/native/target/debug/deps/libchesspilot_runtime.so
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned Rust and Flutter
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --component rustfmt --target aarch64-linux-android
+          flutter_version="$(jq -r .flutter app/.fvmrc)"
+          git clone --depth 1 --branch "$flutter_version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Install Android build prerequisites
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Test native and verify version
+        run: |
+          dart tool/version.dart --check
+          dart --enable-asserts tool/tests/version_test.dart
+          cargo fmt --manifest-path native/Cargo.toml --all --check
+          cargo test --manifest-path native/Cargo.toml --workspace --locked
+      - name: Test Flutter
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Isolate the preview package from existing installations
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          swaps = {
+              'app/android/app/build.gradle.kts': [('applicationId = "io.github.abdullahn521.chesspilotplus"', 'applicationId = "io.github.abdullahn521.chesspilotplus.bulletprv"')],
+              'app/android/app/src/main/res/values/strings.xml': [('name="app_name">PlyNova<', 'name="app_name">PlyNova Bullet Preview<'), ('name="touch_service">PlyNova touch control<', 'name="touch_service">PlyNova Bullet Preview touch control<')],
+              'tool/test_android_packages.ps1': [(r"io\.github\.abdullahn521\.chesspilotplus'", r"io\.github\.abdullahn521\.chesspilotplus\.bulletprv'"), ("application-label:'PlyNova'", "application-label:'PlyNova Bullet Preview'"), ("io.github.abdullahn521.chesspilotplus.diagnostics", "io.github.abdullahn521.chesspilotplus.bulletprv.diagnostics")],
+          }
+          for name, pairs in swaps.items():
+              path = Path(name)
+              contents = path.read_text()
+              for old, new in pairs:
+                  assert contents.count(old) == 1, (name, old)
+                  contents = contents.replace(old, new)
+              path.write_text(contents)
+          PY
+      - name: Build and verify ARM64 test candidate
+        shell: pwsh
+        run: ./tool/build_android.ps1 -AndroidSdk $env:ANDROID_HOME -Arm64Only -AllowDevelopmentSigning
+      - name: Test Android
+        working-directory: app/android
+        run: bash ./gradlew :app:testReleaseUnitTest -Ptarget-platform=android-arm64
+      - name: Encrypt the signed test APK before artifact upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(dist/*/android/PlyNova-*-android-arm64.apk)
+          [[ ${#apks[@]} == 1 ]]
+          apk="${apks[0]}"
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --print-certs "$apk"
+          sha256sum "$apk"
+          mkdir -p preview-delivery
+          cat > "$RUNNER_TEMP/preview-recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEIzCCAougAwIBAgIUeI7BVE2ko38VpIzPXeMkxBwi7L8wDQYJKoZIhvcNAQEL
+          BQAwITEfMB0GA1UEAwwWUGx5Tm92YSBSZXZpZXcgUHJldmlldzAeFw0yNjEyMDYw
+          MDE5MjhaFw0yNjEyMTEwMDE5MjhaMCExHzAdBgNVBAMMFlBseU5vdmEgUmV2aWV3
+          IFByZXZpZXcwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC74LaWAlY4
+          V57WalM40a4T2GFY2fK/CEzqDPkphJ02I123UGetpNF0CS+Yw4OS8L3udri8lh5s
+          +XYLZNzSZujD8tf14e9HmCDsbYBp6BZXqL7y8kJsLhV94GZp2FOol6Y6CnW2uyto
+          cy8HXBJ7VGC2CdTg7wG3CaMB1h3vifGY2IiMuKkx6sVnNtpAsv9B26VAuIIIPlqW
+          BpyxbHVIivUcwyomvZcEp1Y6O7mpvCG8D+sFyHQODjYDniwvE/QhmnnpId0e4cKY
+          QB02SgXUhP+acBSBQAD5fNttYUIH3TNeWGxDFeVu2jJi6Q2IoBJpGhb1kkyaXNTl
+          7Vgj/ILUizHqJGOhoEtNBxf7dlrAJrVe+dh/XQrcJjc5H/PTV8OYQwOncbqbUdKw
+          Y3rqTApLgBCB+GN1nBg2nEaOiXp173FxjREFFQA7sg2kiu4xpApV496M1Kti6dRD
+          +c/W3Tqfhj2lth2wS+C9ljddxinWh4LsptDV9zncLKtQ5AW0QgYjSYUCAwEAAaNT
+          MFEwHQYDVR0OBBYEFEg3wDMsT5Z/TmCv9YcWkx0PEbNSMB8GA1UdIwQYMBaAFEg3
+          wDMsT5Z/TmCv9YcWkx0PEbNSMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQEL
+          BQADggGBAB/iME+7lr1kOnjEKK4NY4MoZWceIRO6BlQIdZyuMdQVmbVcd08evtv1
+          GVBNJFEINdRgqDRQmU48TfWZpc8mpuHBxWJDy5tAms/NEzv5kFZcZLjLR1CNw+Dc
+          Ak34WbjyK4qP3EZffnIspRTlCxTyU20IAuf8ywVUxdeaDD0J4qTxflSoNsp2IS8I
+          zNfSv+Djzp2OPUjhmJk5ARpPM/TdXzmecE8kr+s4ywditdqor4ZIy4OiG3XUxLli
+          uoRxPKs/oc+rKr/Cs59kS/hH20jgAAvGd9vfSeGCWB40QJK+qsYkFCNAWOA0YRts
+          heMvFKY6dCYdRcS/9Nw5ldoa0MQ5i186SL7/mfj3Ds+SvRUUayxtSOPzZduF0Bcu
+          ngb1m7wCvpHXhpB0L0j1Je931KYTVqRvcXmnPNjVX9I0dKxPHQcK7AG9azUAlIQJ
+          2CBfrHQiT2xtFE8h3Wjz1KURnjCTJGgN+9DsQZwzgphu/VbBDzinQRlJxuH+hc6h
+          P3gQQCr3WA==
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$apk" -out preview-delivery/PlyNova-Bullet-Preview-arm64.apk.cms "$RUNNER_TEMP/preview-recipient.pem"
+          sha256sum "$apk" | awk '{print $1}' > preview-delivery/apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlyNova-Bullet-Preview-arm64-encrypted
+          path: preview-delivery/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

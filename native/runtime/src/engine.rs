@@ -211,6 +211,7 @@ pub struct EngineService {
     pub identity: Option<String>,
     pub startup_ms: Option<u64>,
     tuning: Option<(u32, u32, u32)>,
+    practice_openings: VecDeque<(crate::local_bullet::LocalPosition, Analysis)>,
     ponder: Option<Ponder>,
     pub pondering_enabled: bool,
     pub ponder_hits: u32,
@@ -255,6 +256,7 @@ impl EngineService {
             identity: None,
             startup_ms: None,
             tuning: None,
+            practice_openings: VecDeque::new(),
             ponder: None,
             pondering_enabled: false,
             ponder_hits: 0,
@@ -299,6 +301,7 @@ impl EngineService {
         Ok(())
     }
     pub fn cleanup(&mut self) {
+        self.practice_openings.clear();
         self.ponder = None;
         if let Some(process) = self.process.take() {
             log::debug!(target:"engine","Stopping Stockfish PID {}",process.child.id());
@@ -361,6 +364,7 @@ impl EngineService {
             return Ok(());
         }
         self.clear_ponder()?;
+        self.practice_openings.clear();
         self.tuning = Some((threads, hash, lines));
         if let Some(process) = &mut self.process {
             let result = Self::apply_tuning(process, threads, hash, lines)
@@ -498,6 +502,54 @@ impl EngineService {
         }
         result
     }
+    /// Exact-history replies previously searched at a normal, full Bullet budget.
+    /// Do not let low-clock, shallow or speculative analyses enter this cache.
+    pub(crate) fn practice_reply(
+        &mut self,
+        position: &crate::local_bullet::LocalPosition,
+        budget: Duration,
+        cancelled: &AtomicBool,
+    ) -> io::Result<(Analysis, bool)> {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(interrupted());
+        }
+        let opening = position.history().len() <= 16;
+        if opening {
+            if let Some((_, analysis)) = self
+                .practice_openings
+                .iter()
+                .rev()
+                .find(|(key, _)| key == position)
+            {
+                if analysis
+                    .best_move
+                    .as_deref()
+                    .and_then(|mv| mv.parse().ok())
+                    .is_some_and(|mv| position.is_legal(mv))
+                {
+                    return Ok((analysis.clone(), true));
+                }
+            }
+        }
+        let analysis = self.search_local(position, budget, cancelled)?;
+        if opening
+            && budget == Duration::from_millis(250)
+            && analysis.depth >= 18
+            && analysis
+                .best_move
+                .as_deref()
+                .and_then(|mv| mv.parse().ok())
+                .is_some_and(|mv| position.is_legal(mv))
+        {
+            if self.practice_openings.len() == 128 {
+                self.practice_openings.pop_front();
+            }
+            self.practice_openings
+                .push_back((position.clone(), analysis.clone()));
+        }
+        Ok((analysis, false))
+    }
+
     /// Local-only search with full legal move history. The local board owns state
     /// commitment, so this skips the engine's secondary FEN request and ready barrier.
     pub fn search_local(

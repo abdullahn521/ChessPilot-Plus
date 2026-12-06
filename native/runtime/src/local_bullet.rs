@@ -78,6 +78,10 @@ impl LocalPosition {
         &self.starting_fen
     }
 
+    pub(crate) fn board(&self) -> &Board {
+        &self.board
+    }
+
     pub fn history(&self) -> &[ChessMove] {
         &self.history
     }

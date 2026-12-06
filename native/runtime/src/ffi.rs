@@ -113,11 +113,34 @@ pub fn request(value: Value) -> Result<Value, String> {
         .get(&id)
         .cloned()
         .ok_or("Session is closed or unknown")?;
-    if !matches!(command, "status" | "tablebase_take") {
+    if !matches!(command, "status" | "tablebase_take" | "practice_status") {
         log::debug!(target:"session","Session {id}: {command}");
     }
     match command {
         "status" => {}
+        "practice_status" => return Ok(json!({"practice":session.practice_status()})),
+        "practice_start" => {
+            let game_id = session.practice_start(
+                value["black"].as_bool().ok_or("Choose a local side")?,
+                value["base"].as_u64().ok_or("Choose a Bullet clock")?,
+                value["increment"]
+                    .as_u64()
+                    .ok_or("Choose a Bullet increment")?,
+            )?;
+            return Ok(json!({"id":game_id}));
+        }
+        "practice_play" => {
+            session.practice_play(
+                value["id"].as_u64().ok_or("Missing local game ID")?,
+                value["ply"].as_u64().ok_or("Missing local ply")?,
+                value["uci"].as_str().ok_or("Missing local move")?,
+            )?;
+            return Ok(json!({"practice":session.practice_status()}));
+        }
+        "practice_stop" => {
+            session.practice_stop();
+            return Ok(json!({}));
+        }
         "tablebase_take" => return Ok(json!({"job":session.take_intelligence()})),
         "tablebase_complete" => {
             if let Some(reason) = value["transport_failure"].as_str().filter(|s| {

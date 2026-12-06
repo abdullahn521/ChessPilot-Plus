@@ -10,6 +10,7 @@ mod history;
 pub mod installer;
 mod intelligence;
 pub mod local_bullet;
+mod practice;
 mod preferences;
 mod recognition;
 pub mod resources;
