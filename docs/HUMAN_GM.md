@@ -80,3 +80,30 @@ new encoding, evaluation and sparring tests. The separate
 from equal and materially imbalanced positions, labels clock/engine failures
 and counts ply-capped games separately. It is a reproducible benchmark harness,
 not itself a competitive rating or a phone qualification.
+
+## Paired host pilot
+
+Stockfish 18 x86-64 AVX2, depth at most 5, one thread and 32 MiB hash;
+1+1 clock; 100-ply cap; paired colours on four starting positions. Both
+variants used the verified FP32 graphs and a persistent native debug probe.
+The 54-position parity suite above is separate from these games.
+
+| Model | Games | Win / draw / loss / unfinished | Decisions | Median native decision |
+|---|---:|---:|---:|---:|
+| 23M | 8 | 2 / 2 / 0 / 4 | 304 | 112.51 ms |
+| 5M | 8 | 1 / 1 / 3 / 3 | 297 | 32.42 ms |
+
+No illegal choice or clock failure was observed in this pilot. From inferior
+positions the 23M drew two games and one hit the ply cap; the 5M lost one
+and two hit the cap. From superior positions the 23M won twice with one at
+the cap; the 5M had one win, one draw and one loss. These small, capped samples
+are not recovery or conversion estimates, and debug native decision times
+include optional candidate outcome inference, so they differ from one-model-call
+latency. The full Rust workspace passed 174 tests (13 optional cases ignored).
+
+The recording from recognition run 47688495002 shows both e4 and ...e6.
+The verifier still stopped: of the three post-input detections, their frame ages
+were 907/435/579 ms after inference, leaving just one under the 500 ms freshness
+limit. Keep the freshness check. Next measure capture transfer and recognition
+cost independently on the known board region without relaxing stale-frame
+rejection. This belongs on the recognition branch before any Human GM merge.
