@@ -21,10 +21,6 @@ pub enum ScanMode {
     Auto,
     Manual,
     Calibrate,
-    ConfirmTurn {
-        bottom: Option<Color>,
-        reviewed: String,
-    },
     ConfirmRestart,
 }
 
@@ -32,9 +28,7 @@ impl ScanMode {
     pub fn operation(&self) -> &'static str {
         match self {
             Self::Auto => "recognition_auto",
-            Self::Manual | Self::Calibrate | Self::ConfirmTurn { .. } | Self::ConfirmRestart => {
-                "scan"
-            }
+            Self::Manual | Self::Calibrate | Self::ConfirmRestart => "scan",
         }
     }
 }
@@ -63,7 +57,7 @@ impl Outcome {
         match self {
             Self::Unobserved => "waiting_for_frame",
             Self::Confirmed => "confirmed",
-            Self::Context => "confirmation_required",
+            Self::Context => "opening_required",
             Self::Conflict => "position_conflict",
             Self::Restart => "restart_confirmation_required",
             Self::Retry => "retryable_failure",
@@ -267,6 +261,41 @@ pub(crate) fn single_legal_successor(before: &str, observed: &str) -> Option<Str
     matched
 }
 
+/// The detector can first see the board after both players have moved.
+pub(crate) fn recover_legal_context(before: &str, observed: &str) -> Option<String> {
+    if let Some(fen) = single_legal_successor(before, observed) {
+        return Some(fen);
+    }
+    if before != INITIAL {
+        return None;
+    }
+    use chess::{Board, MoveGen};
+    use std::{collections::HashMap, sync::OnceLock};
+    static TWO_PLIES: OnceLock<HashMap<String, Option<String>>> = OnceLock::new();
+    let openings = TWO_PLIES.get_or_init(|| {
+        let opening = Board::default();
+        let mut positions = HashMap::new();
+        for white in MoveGen::new_legal(&opening) {
+            let first = opening.make_move_new(white);
+            let Some(after_white) = single_legal_successor(INITIAL, &first.to_string()) else {
+                continue;
+            };
+            for black in MoveGen::new_legal(&first) {
+                let next = first.make_move_new(black);
+                let Some(fen) = single_legal_successor(&after_white, &next.to_string()) else {
+                    continue;
+                };
+                positions
+                    .entry(placement(&fen).to_string())
+                    .and_modify(|candidate| *candidate = None)
+                    .or_insert(Some(fen));
+            }
+        }
+        positions
+    });
+    openings.get(placement(observed)).cloned().flatten()
+}
+
 fn orient(
     raw: &RawObservation,
     confirmed: Option<&str>,
@@ -280,7 +309,7 @@ fn orient(
     let trusted = |fen: &str| {
         placement(fen) == placement(INITIAL)
             || placement(baseline) == placement(fen)
-            || single_legal_successor(baseline, fen).is_some()
+            || recover_legal_context(baseline, fen).is_some()
     };
     let orientation = match (trusted(&board.fen), trusted(&rotated)) {
         (true, false) => Some(Color::White),
@@ -404,13 +433,28 @@ mod tests {
         assert_eq!(flipped.1, Some(Color::Black));
         assert_eq!(placement(&normal.0.fen), placement(&flipped.0.fen));
 
-        let middle = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+        let middle = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
         let rotated = raw(&flip_board(middle).unwrap());
         assert_eq!(orient(&rotated, None).unwrap().unwrap().1, None);
         assert_eq!(
             orient(&rotated, Some(middle)).unwrap().unwrap().1,
             Some(Color::Black)
         );
+    }
+
+    #[test]
+    fn opening_reconstructed_when_both_first_moves_precede_scan() {
+        let after = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+        assert_eq!(
+            recover_legal_context(INITIAL, after).as_deref(),
+            Some(after)
+        );
+        let rotated = flip_board(after).unwrap();
+        assert_eq!(
+            orient(&raw(&rotated), None).unwrap().unwrap().1,
+            Some(Color::Black)
+        );
+        assert!(recover_legal_context(INITIAL, "4k3/7p/8/8/4P3/8/P7/4K3 w - - 0 1").is_none());
     }
 
     #[test]

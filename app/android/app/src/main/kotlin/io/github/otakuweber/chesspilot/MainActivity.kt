@@ -117,18 +117,14 @@ class MainActivity : FlutterActivity() {
                         moveTaskToBack(true)
                         result.success(null)
                     }
-                    "scanBoard", "calibrateBoard", "confirmTurn", "confirmRestart" -> {
+                    "scanBoard", "calibrateBoard", "confirmRestart" -> {
                         val touch = checkNotNull(PilotTouchService.current) { "Enable PlyNova touch control first" }
                         val command = when (call.method) {
                             "calibrateBoard" -> "calibrate_board"
-                            "confirmTurn" -> "confirm_turn"
                             "confirmRestart" -> "confirm_restart"
                             else -> "scan_board"
                         }
-                        val values = JSONObject()
-                        call.argument<String>("bottom")?.let { values.put("bottom", it) }
-                        call.argument<String>("reviewed_placement")?.let { values.put("reviewed_placement", it) }
-                        touch.requestBoardScan(command, values)
+                        touch.requestBoardScan(command)
                         moveTaskToBack(true)
                         result.success(null)
                     }

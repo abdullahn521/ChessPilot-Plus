@@ -1,8 +1,8 @@
-name: PlyNova Review Preview ARM64
+name: PlyNova No Review Preview ARM64
 
 on:
   push:
-    branches: [dot/plynova-review-preview]
+    branches: [dot/plynova-no-review-preview]
 
 permissions:
   contents: read
@@ -52,9 +52,9 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           swaps = {
-              'app/android/app/build.gradle.kts': [('applicationId = "io.github.abdullahn521.chesspilotplus"', 'applicationId = "io.github.abdullahn521.chesspilotplus.reviewpreview"')],
-              'app/android/app/src/main/res/values/strings.xml': [('name="app_name">PlyNova<', 'name="app_name">PlyNova Review Preview<'), ('name="touch_service">PlyNova touch control<', 'name="touch_service">PlyNova Review Preview touch control<')],
-              'tool/test_android_packages.ps1': [(r"io\.github\.abdullahn521\.chesspilotplus'", r"io\.github\.abdullahn521\.chesspilotplus\.reviewpreview'"), ("application-label:'PlyNova'", "application-label:'PlyNova Review Preview'"), ("io.github.abdullahn521.chesspilotplus.diagnostics", "io.github.abdullahn521.chesspilotplus.reviewpreview.diagnostics")],
+              'app/android/app/build.gradle.kts': [('applicationId = "io.github.abdullahn521.chesspilotplus"', 'applicationId = "io.github.abdullahn521.chesspilotplus.noreviewpreview"')],
+              'app/android/app/src/main/res/values/strings.xml': [('name="app_name">PlyNova<', 'name="app_name">PlyNova No Review Preview<'), ('name="touch_service">PlyNova touch control<', 'name="touch_service">PlyNova No Review Preview touch control<')],
+              'tool/test_android_packages.ps1': [(r"io\.github\.abdullahn521\.chesspilotplus'", r"io\.github\.abdullahn521\.chesspilotplus\.noreviewpreview'"), ("application-label:'PlyNova'", "application-label:'PlyNova No Review Preview'"), ("io.github.abdullahn521.chesspilotplus.diagnostics", "io.github.abdullahn521.chesspilotplus.noreviewpreview.diagnostics")],
           }
           for name, pairs in swaps.items():
               path = Path(name)

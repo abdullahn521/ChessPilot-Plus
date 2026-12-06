@@ -54,7 +54,7 @@ object PilotRuntime {
             return command("stop")
         }
         if (name in setOf("play", "set_auto", "new_game", "scan_board", "calibrate_board",
-                "confirm_turn", "confirm_restart", "dismiss_restart")) {
+                "confirm_restart", "dismiss_restart")) {
             PilotTouchService.current?.cancelDelayedScan()
             val state = command("status").getJSONObject("state")
             if (state.optString("operation") == "recognition_auto") {

@@ -1,7 +1,6 @@
 package io.github.otakuweber.chesspilot
 
 import android.content.Context
-import android.content.Intent
 import android.os.IBinder
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -441,11 +440,8 @@ internal class PhoneOverlay(
             when (recoveryAction()) {
                 "capture" -> Toast.makeText(service, "Reconnect screen sharing in PlyNova", Toast.LENGTH_SHORT).show()
                 "select_side" -> switchSide()
-                "confirm_context" -> service.startActivity(
-                    Intent(service, MainActivity::class.java).addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 "confirm_restart" -> command("confirm_restart")
-                "scan" -> command("scan_board")
+                "scan", "show_opening" -> command("scan_board")
                 else -> command("new_game")
             }
             reset?.let { button ->
@@ -562,7 +558,7 @@ internal class PhoneOverlay(
             snapshot.optJSONObject("search_identity")?.optBoolean("live") == true -> "Thinking"
             snapshot.optString("operation") in setOf("scan", "recognition_auto") -> "Scanning"
             snapshot.optString("status").startsWith("Waiting") && busy -> "Waiting for opponent"
-            recoveryAction() == "confirm_context" -> "Board detected · Review"
+            recoveryAction() == "show_opening" -> "Show starting board · Scan"
             recoveryAction() == "reset_context" -> "Position changed · Reset"
             recoveryAction() == "select_side" -> "Board detected · Choose side"
             recoveryAction() == "capture" -> "Sharing unavailable"
@@ -598,7 +594,7 @@ internal class PhoneOverlay(
             }
             contentDescription = when (action) {
                 "confirm_restart" -> "Confirm new game. Hold to dismiss"
-                "confirm_context" -> "Review detected position in PlyNova"
+                "show_opening" -> "Scan the starting board"
                 "reset_context" -> "Reset game to recognise a different position"
                 "capture" -> "Reconnect screen sharing in PlyNova"
                 "select_side" -> "Choose playing side"

@@ -167,3 +167,11 @@
 - Reviewed eight actual 1080 × 2400 Android screenshots from hosted runs 47583771597 and 47583904941. The real overlay interaction test passed in both runs, including expand, collapse, the 48 dp touch target, and the compact placement fallback. Engine, History and Settings rendered. Home is visible behind the overlay, while the separate Home capture sampled startup. Capture Home again after navigation while the app is ready.
 - The production capture fixture reached Android's unmodified full-display consent prompt on run 47583904941. The button reads Start on this API 35 emulator. Another run stopped earlier in Accessibility settings. Updated the actual button selector without bypassing permission checks. The end-to-end capture result remains open.
 - The x86-64 screenshot revealed an inherited label that named a generic Stockfish binary as ARM64 baseline. The follow-up source reports x86-64 baseline on that emulator and leaves the already verified ARM64 build label consistent with its architecture.
+
+## No-review Android preview
+
+The 2.0.4 review preview still reopened Review after confirmation on the Galaxy S24+. The original upstream ChessPilot source and preview use the same packaged ONNX checksum. This patch restores the on-board workflow, not an identical rollback of every recognition or input check. It removes the live board-review UI, Android command, FFI command and snapshot field. Post-game analysis and secure capture are unchanged.
+
+A verified opening, its first uniquely matching legal move, or the unique position after both opening moves becomes ready without switching apps. Established games can follow a uniquely matching legal move. If the app only sees an unfamiliar midgame and cannot reconstruct the turn and rights, the overlay says to show the starting board and rescan; it does not open the dashboard or retry indefinitely. This remains for local practice or explicitly engine-permitted games.
+
+The encrypted preview workflow uses a distinct preview package and debug signer. Keep both previous apps untouched and verify first-use recognition on the Galaxy before calling the behavior fixed. Extreme Bullet is not part of this change.

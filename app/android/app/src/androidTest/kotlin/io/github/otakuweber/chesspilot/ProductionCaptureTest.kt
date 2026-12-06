@@ -57,12 +57,12 @@ class ProductionCaptureTest {
             instrument.runOnMainSync { activity.showBoard(midgame) }
             scan("scan_board")
             val pending = snapshot()
-            val expected = "r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R"
-            assertEquals(expected, pending.getString("recognition_preview"))
-            assertEquals("confirm_context", pending.getString("recognition_action"))
+            assertEquals("show_opening", pending.getString("recognition_action"))
             assertEquals(false, pending.optBoolean("auto_available"))
-            scan("confirm_turn", JSONObject().put("bottom", "w").put("reviewed_placement", expected))
-            assertEquals(expected, snapshot().getString("confirmed_fen").substringBefore(' '))
+            assertEquals(false, pending.has("recognition_preview"))
+            instrument.runOnMainSync { activity.showBoard(opening) }
+            scan("scan_board")
+            assertEquals(initial, snapshot().getString("confirmed_fen").substringBefore(' '))
             save(instrument, automation, "capture-board-confirmed")
 
             instrument.runOnMainSync { activity.endProjection() }

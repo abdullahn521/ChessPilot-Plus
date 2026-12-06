@@ -147,7 +147,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                 if (capture)
                   _statusTag(switch (state['recognition_stage']) {
                     'confirmed' => '$side · board confirmed',
-                    'confirmation_required' => 'Board detected · review',
+                    'opening_required' => 'Show the starting board',
                     'position_conflict' => 'Position changed · reset',
                     'restart_confirmation_required' => 'Possible new game',
                     'scanning' => 'Checking board frames',
@@ -211,12 +211,6 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
           icon: const Icon(Icons.open_in_new),
           label: const Text('Show floating controls'),
         ),
-        if (state['recognition_action'] == 'confirm_context')
-          FilledButton.tonalIcon(
-            onPressed: busy ? null : _confirmPosition,
-            icon: const Icon(Icons.grid_3x3),
-            label: const Text('Review detected position'),
-          ),
         if ((state['missed_scans'] as int? ?? 0) >= 6)
           TextButton(
             onPressed: busy ? null : () => pilot.platformAction('scanBoard'),
@@ -744,159 +738,6 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
     }
   }
 
-  Future<void> _confirmPosition() async {
-    final placement = state['recognition_preview'] as String?;
-    final generation = state['generation'];
-    if (placement == null) return;
-    final squares = <String>[
-      for (final rank in placement.split('/'))
-        for (final symbol in rank.split(''))
-          if (int.tryParse(symbol) case final int count)
-            ...List.filled(count, '')
-          else
-            symbol,
-    ];
-    if (squares.length != 64) return;
-    final player = state['color'] == 'w' ? 'White' : 'Black';
-    const glyphs = {
-      'K': '♔',
-      'Q': '♕',
-      'R': '♖',
-      'B': '♗',
-      'N': '♘',
-      'P': '♙',
-      'k': '♚',
-      'q': '♛',
-      'r': '♜',
-      'b': '♝',
-      'n': '♞',
-      'p': '♟',
-    };
-    const names = {
-      'k': 'king',
-      'q': 'queen',
-      'r': 'rook',
-      'b': 'bishop',
-      'n': 'knight',
-      'p': 'pawn',
-    };
-    var matches = false;
-    String? viewingSide;
-    final bottom = await showDialog<String>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: const Text('Review detected position'),
-          scrollable: true,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Compare every piece with your practice board. If a square differs, return to the board and scan again.',
-              ),
-              const SizedBox(height: 12),
-              AspectRatio(
-                aspectRatio: 1,
-                child: Column(
-                  children: [
-                    for (var row = 0; row < 8; row++)
-                      Expanded(
-                        child: Row(
-                          children: [
-                            for (var col = 0; col < 8; col++)
-                              Expanded(
-                                child: _piecePreview(
-                                  squares[row * 8 + col],
-                                  glyphs,
-                                  names,
-                                  row,
-                                  col,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: matches,
-                title: Text('Every square matches and $player is to move'),
-                onChanged: (value) => update(() => matches = value == true),
-              ),
-              DropdownButton<String>(
-                isExpanded: true,
-                hint: const Text('Side at the bottom'),
-                value: viewingSide,
-                items: const [
-                  DropdownMenuItem(value: 'w', child: Text('White at bottom')),
-                  DropdownMenuItem(value: 'b', child: Text('Black at bottom')),
-                ],
-                onChanged: (value) => update(() => viewingSide = value),
-              ),
-              const Text(
-                'Castling and en passant are unavailable when earlier moves are unknown.',
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: matches && viewingSide != null
-                  ? () => Navigator.pop(context, viewingSide)
-                  : null,
-              child: const Text('Confirm position'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (mounted &&
-        bottom != null &&
-        state['recognition_preview'] == placement &&
-        state['generation'] == generation) {
-      await pilot.platformAction('confirmTurn', {
-        'bottom': bottom,
-        'reviewed_placement': placement,
-      });
-    }
-  }
-
-  Widget _piecePreview(
-    String piece,
-    Map<String, String> glyphs,
-    Map<String, String> names,
-    int row,
-    int col,
-  ) {
-    final name = names[piece.toLowerCase()];
-    final label = name == null
-        ? 'empty'
-        : '${piece == piece.toLowerCase() ? 'Black' : 'White'} $name';
-    return Semantics(
-      label: 'Row ${row + 1}, column ${col + 1}: $label',
-      excludeSemantics: true,
-      child: ColoredBox(
-        color: (row + col).isEven
-            ? const Color(0xffd8cceb)
-            : const Color(0xff8373a5),
-        child: Center(
-          child: FittedBox(
-            child: Text(
-              glyphs[piece] ?? '',
-              style: const TextStyle(fontSize: 26, color: Color(0xff17131d)),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   List<Widget> _settings() => [
     if (state['storage_status'] == 'restore_failed' ||
         state['storage_status'] == 'save_failed')
@@ -940,16 +781,6 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
             (value) => pilot.command('new_game', {
               'color': value == 'auto' ? null : value,
             }),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Review detected position'),
-            subtitle: const Text(
-              'Confirm an observed practice position and its orientation.',
-            ),
-            onTap: busy || state['recognition_action'] != 'confirm_context'
-                ? null
-                : _confirmPosition,
           ),
           if (pilot.platformState?['capture'] == true &&
               state['capture_ready'] != true)
