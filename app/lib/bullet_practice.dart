@@ -21,7 +21,6 @@ class _BulletPracticeScreenState extends State<BulletPracticeScreen>
     'r': '♜',
     'b': '♝',
     'n': '♞',
-    'p': '♟',
   };
   static const _clocks = [(60, 0), (60, 1), (120, 1)];
 
@@ -295,7 +294,12 @@ class _BulletPracticeScreenState extends State<BulletPracticeScreen>
                                         : color,
                                     child: LayoutBuilder(
                                       builder: (context, constraints) => Center(
-                                        child: piece != null
+                                        child: piece?.toLowerCase() == 'p'
+                                            ? CustomPaint(
+                                                size: Size.square(constraints.maxHeight * .72),
+                                                painter: _PawnMark(white: white),
+                                              )
+                                            : piece != null
                                             ? Text(
                                                 _pieces[piece.toLowerCase()]!,
                                                 style: TextStyle(
@@ -433,4 +437,39 @@ class _BulletPracticeScreenState extends State<BulletPracticeScreen>
 
   String _milliseconds(Object? microseconds) =>
       ((microseconds as num? ?? 0) / 1000).toStringAsFixed(2);
+}
+
+/// Android can render U+265F as an emoji, ignoring the color of both sides.
+class _PawnMark extends CustomPainter {
+  const _PawnMark({required this.white});
+  final bool white;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 100, size.height / 100);
+    final fill = Paint()..color = white ? const Color(0xfffaf4e8) : const Color(0xff191322);
+    final outline = Paint()
+      ..color = white ? const Color(0xff605774) : const Color(0xff5a506b)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.3
+      ..strokeJoin = StrokeJoin.round;
+    final silhouette = Path()
+      ..addOval(const Rect.fromLTWH(35, 10, 30, 30))
+      ..moveTo(39, 40)
+      ..lineTo(61, 40)
+      ..quadraticBezierTo(59, 57, 75, 73)
+      ..lineTo(75, 81)
+      ..lineTo(25, 81)
+      ..lineTo(25, 73)
+      ..quadraticBezierTo(41, 57, 39, 40)
+      ..close()
+      ..addRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(18, 81, 64, 10), const Radius.circular(3)));
+    canvas.drawPath(silhouette, fill);
+    canvas.drawPath(silhouette, outline);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _PawnMark oldDelegate) => white != oldDelegate.white;
 }
