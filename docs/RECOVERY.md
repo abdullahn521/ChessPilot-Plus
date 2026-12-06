@@ -175,3 +175,9 @@ The 2.0.4 review preview still reopened Review after confirmation on the Galaxy 
 A verified opening, its first uniquely matching legal move, or the unique position after both opening moves becomes ready without switching apps. Established games can follow a uniquely matching legal move. If the app only sees an unfamiliar midgame and cannot reconstruct the turn and rights, the overlay says to show the starting board and rescan; it does not open the dashboard or retry indefinitely. This remains for local practice or explicitly engine-permitted games.
 
 The encrypted preview workflow uses a distinct preview package and debug signer. Keep both previous apps untouched and verify first-use recognition on the Galaxy before calling the behavior fixed. Extreme Bullet is not part of this change.
+
+## Resume in place from an existing game
+
+Upstream ChessPilot used an explicit Play press to adopt the selected player's turn when attaching to an untracked board. Restore that interaction without reintroducing a Review screen. For a stable unfamiliar position, with capture and game consent valid, the normal overlay Play and Auto controls become available. Press them only when the selected side is to move and at the bottom. Recheck the same position with fresh frames and geometry under the same session generation before accepting it or asking the engine for a move. Refuse to attach through an established-game conflict. Do not infer absent castling or en-passant rights; repetition and the current fifty-move counter remain unknown on attachment. Leave all existing input and per-move legal verification in place.
+
+This separate preview does not replace either previous APK and does not ship Extreme Bullet. A new native test covers accepting a legal endgame and rejecting changed placement before readiness. Host tests do not verify Samsung behavior.

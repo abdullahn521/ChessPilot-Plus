@@ -147,7 +147,7 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
                 if (capture)
                   _statusTag(switch (state['recognition_stage']) {
                     'confirmed' => '$side · board confirmed',
-                    'opening_required' => 'Show the starting board',
+                    'opening_required' => 'Use Play on your turn',
                     'position_conflict' => 'Position changed · reset',
                     'restart_confirmation_required' => 'Possible new game',
                     'scanning' => 'Checking board frames',

@@ -57,7 +57,7 @@ class ProductionCaptureTest {
             instrument.runOnMainSync { activity.showBoard(midgame) }
             scan("scan_board")
             val pending = snapshot()
-            assertEquals("show_opening", pending.getString("recognition_action"))
+            assertEquals("resume_on_turn", pending.getString("recognition_action"))
             assertEquals(false, pending.optBoolean("auto_available"))
             assertEquals(false, pending.has("recognition_preview"))
             instrument.runOnMainSync { activity.showBoard(opening) }

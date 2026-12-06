@@ -189,12 +189,75 @@ fn known_position(state: &State) -> Option<KnownPosition> {
         source: state.confirmed_source?,
     })
 }
+fn can_resume_untracked(state: &State) -> bool {
+    state.recognition.outcome == Outcome::Context
+        && !state.history_valid
+        && !state.turn_confirmed
+        && !state.new_game_hint
+        && state.recognition.observation.is_some()
+        && state.game.color_indicator.is_some()
+}
+
+/// Like upstream, pressing Play supplies "my turn, my pieces at the bottom" when
+/// joining a game. Never infer rights that are not visible on a screenshot.
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+fn resume_untracked(state: &mut State, fresh: &Observation) -> Result<KnownPosition, String> {
+    use crate::recognition::placement;
+    if !can_resume_untracked(state) {
+        return Err("No untracked board is ready to resume".into());
+    }
+    let side = state
+        .game
+        .color_indicator
+        .ok_or("Choose your color first")?;
+    let previous = state
+        .recognition
+        .observation
+        .as_ref()
+        .ok_or("Show the board and scan")?;
+    let a = previous.board.geometry;
+    let b = fresh.board.geometry;
+    if previous.source != fresh.source
+        || previous.orientation != fresh.orientation
+        || placement(&previous.board.fen) != placement(&fresh.board.fen)
+        || (a.x - b.x).abs() > 6.0
+        || (a.y - b.y).abs() > 6.0
+        || (a.square_size - b.square_size).abs() > 1.0
+    {
+        return Err("The board changed. Tap Scan, then press Play on your turn.".into());
+    }
+    if fresh.orientation.is_some_and(|bottom| bottom != side) {
+        return Err("Selected side is not at the bottom of the board".into());
+    }
+    let board = if fresh.orientation.is_none() && side == Color::Black {
+        chesspilot_core::fen::flip_board(&fresh.board.fen)?
+    } else {
+        fresh.board.fen.clone()
+    };
+    let fen = format!("{} {} - - 0 1", placement(&board), side.fen());
+    crate::engine::validate_fen(&fen).map_err(|e| e.to_string())?;
+    fen.parse::<chess::Board>()
+        .map_err(|_| "The observed position is not legal for your turn")?;
+    let position = KnownPosition {
+        fen,
+        geometry: b,
+        source: fresh.source,
+    };
+    // Preserve any earlier partial game without connecting it to the new board.
+    confirm(state, position.clone())?;
+    state.history.finish(None);
+    state.orientation = Some(side);
+    state.rule50_known = false;
+    Ok(position)
+}
+
 fn recognition_action(state: &State) -> &'static str {
     if !state.capture_ready {
         return "capture";
     }
     match state.recognition.outcome {
-        Outcome::Context => "show_opening",
+        Outcome::Context if can_resume_untracked(state) => "resume_on_turn",
+        Outcome::Context => "choose_resume_side",
         Outcome::Conflict => "reset_context",
         Outcome::Restart if state.new_game_hint => "confirm_restart",
         _ if state.turn_confirmed => "reset",
@@ -510,6 +573,8 @@ impl Session {
             "missed_scans":s.recognition.failures(),
             "recognition_status":s.recognition.status,
             "recognition_action":recognition_action(&s),
+            "resume_available":cfg!(target_os = "android") && !s.busy && s.capture_ready
+                && s.engine_ready && s.authorized_game && s.game_result.is_none() && can_resume_untracked(&s),
             "recognition_stage":match (s.capture_ready, s.operation) {
                 (_, Some("initialize_capture" | "initialize")) => "capture_initialising",
                 (false, _) => "capture_unavailable",
@@ -945,7 +1010,7 @@ impl Session {
             } else {
                 (
                     Outcome::Context,
-                    "Show the starting position on the board, then tap Scan.",
+                    "Choose your side. Press Play only on your turn with your pieces at the bottom.",
                 )
             };
             state.recognition.observed(outcome, observation, message);
@@ -1049,8 +1114,14 @@ impl Session {
                         "Confirm this is a local or engine-permitted game before sharing".into(),
                     );
                 }
-                if cfg!(target_os = "android") && (!state.turn_confirmed || state.new_game_hint) {
+                if cfg!(target_os = "android")
+                    && !state.turn_confirmed
+                    && !can_resume_untracked(&state)
+                {
                     return Err("Show a known board and scan before playing".into());
+                }
+                if cfg!(target_os = "android") && state.new_game_hint {
+                    return Err("Confirm the new game on the overlay before playing".into());
                 }
                 if !state.engine_ready || !state.capture_ready {
                     return Err("Initialize the engine and board capture first".into());
@@ -1468,7 +1539,7 @@ impl Session {
                             ),
                         };
                     use crate::controller::{self, Automation, Perception};
-                    let (settings, color, position, preferences, bottom, calibration) = {
+                    let (settings, color, mut position, preferences, mut bottom, calibration) = {
                         let state = lock(&session.state);
                         if session.generation.load(Ordering::Acquire) != id {
                             return Ok(());
@@ -1486,9 +1557,25 @@ impl Session {
                         )
                     };
                     let mut vision = lock(&session.vision);
-                    let (capture, mut input) = crate::desktop::open()?;
+                    let (mut capture, mut input) = crate::desktop::open()?;
                     let reader = vision.as_mut().ok_or("Board detector is unavailable")?;
                     reader.calibrate(calibration);
+                    if cfg!(target_os = "android") && position.is_none() {
+                        use crate::desktop::Capture;
+                        use std::time::{Duration, Instant};
+                        let (board, orientation, source) = crate::recognition::stable_board(
+                            &mut capture, reader, None, &session.cancelled,
+                            Instant::now() + Duration::from_secs(3),
+                        )?;
+                        capture.validate_board(board.geometry)?;
+                        let mut state = lock(&session.state);
+                        if session.generation.load(Ordering::Acquire) != id
+                            || session.cancelled.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
+                        position = Some(resume_untracked(&mut state, &Observation { board, orientation, source })?);
+                        bottom = state.orientation;
+                    }
                     let mut source = Perception {
                         capture,
                         reader,
@@ -2061,9 +2148,33 @@ mod tests {
                 "Once a stable midgame has been detected, another automatic observation cannot establish the turn");
         }
         let snapshot = session.snapshot();
-        assert_eq!(snapshot["recognition_action"], "show_opening");
+        assert_eq!(snapshot["recognition_action"], "resume_on_turn");
         assert_eq!(snapshot["auto_available"], false);
         assert!(snapshot.get("recognition_preview").is_none());
+    }
+
+    #[test]
+    fn start_in_endgame_in_place_but_never_accept_a_changed_board() {
+        let session = Session::default();
+        let (board, source) = midgame_observation();
+        let mut state = lock(&session.state);
+        state.capture_ready = true;
+        state.game.color_indicator = Some(Color::White);
+        let observation = Observation {
+            board,
+            source,
+            orientation: None,
+        };
+        session
+            .accept_scan(&mut state, ScanMode::Manual, observation.clone())
+            .unwrap();
+        let mut changed = observation.clone();
+        changed.board.fen = crate::recognition::INITIAL.into();
+        assert!(resume_untracked(&mut state, &changed).is_err());
+        assert!(!state.turn_confirmed && state.game.last_fen.is_empty());
+        assert!(resume_untracked(&mut state, &observation).is_ok());
+        assert!(state.turn_confirmed && state.history_valid && !state.rule50_known);
+        assert!(state.game.last_fen.ends_with("w - - 0 1"));
     }
 
     #[test]

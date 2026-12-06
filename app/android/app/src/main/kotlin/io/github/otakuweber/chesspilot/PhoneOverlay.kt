@@ -441,7 +441,8 @@ internal class PhoneOverlay(
                 "capture" -> Toast.makeText(service, "Reconnect screen sharing in PlyNova", Toast.LENGTH_SHORT).show()
                 "select_side" -> switchSide()
                 "confirm_restart" -> command("confirm_restart")
-                "scan", "show_opening" -> command("scan_board")
+                "scan", "resume_on_turn" -> command("scan_board")
+                "choose_resume_side" -> switchSide()
                 else -> command("new_game")
             }
             reset?.let { button ->
@@ -545,7 +546,7 @@ internal class PhoneOverlay(
         val automatic = snapshot.optBoolean("auto_mode")
         val result = snapshot.optString("game_result", "").takeUnless { it == "null" }.orEmpty()
         val sharingReady = snapshot.optBoolean("automation_ready")
-        val canPlay = !busy && snapshot.optBoolean("auto_available")
+        val canPlay = !busy && (snapshot.optBoolean("auto_available") || snapshot.optBoolean("resume_available"))
         val current = Controls(color, busy, automatic, canPlay,
             automatic || canPlay, sharingReady, snapshot.optString("status"), result)
         val previous = lastControls
@@ -558,7 +559,8 @@ internal class PhoneOverlay(
             snapshot.optJSONObject("search_identity")?.optBoolean("live") == true -> "Thinking"
             snapshot.optString("operation") in setOf("scan", "recognition_auto") -> "Scanning"
             snapshot.optString("status").startsWith("Waiting") && busy -> "Waiting for opponent"
-            recoveryAction() == "show_opening" -> "Show starting board · Scan"
+            recoveryAction() == "choose_resume_side" -> "Choose your side"
+            recoveryAction() == "resume_on_turn" -> "Your turn & side at bottom? Play"
             recoveryAction() == "reset_context" -> "Position changed · Reset"
             recoveryAction() == "select_side" -> "Board detected · Choose side"
             recoveryAction() == "capture" -> "Sharing unavailable"
@@ -594,7 +596,8 @@ internal class PhoneOverlay(
             }
             contentDescription = when (action) {
                 "confirm_restart" -> "Confirm new game. Hold to dismiss"
-                "show_opening" -> "Scan the starting board"
+                "resume_on_turn" -> "Rescan current board"
+                "choose_resume_side" -> "Choose your playing side"
                 "reset_context" -> "Reset game to recognise a different position"
                 "capture" -> "Reconnect screen sharing in PlyNova"
                 "select_side" -> "Choose playing side"
@@ -619,14 +622,22 @@ internal class PhoneOverlay(
                     setImageDrawable(transition)
                     transition.startTransition(150)
                 }
-                contentDescription = if (stopping) "Stop operation" else "Play next move"
-                tooltipTextCompat(contentDescription.toString())
             }
+            contentDescription = when {
+                stopping -> "Stop operation"
+                snapshot.optBoolean("resume_available") -> "Play from here on my turn with my side at the bottom"
+                else -> "Play next move"
+            }
+            tooltipTextCompat(contentDescription.toString())
         }
         auto?.apply {
             isEnabled = busy || current.canAuto
             isSelected = automatic
-            contentDescription = if (busy || automatic) "Stop operation" else "Enable automatic moves"
+            contentDescription = when {
+                busy || automatic -> "Stop operation"
+                snapshot.optBoolean("resume_available") -> "Start auto from here on my turn with my side at the bottom"
+                else -> "Enable automatic moves"
+            }
             tooltipTextCompat(contentDescription.toString())
         }
     }

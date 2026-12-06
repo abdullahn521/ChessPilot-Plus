@@ -238,7 +238,7 @@ void main() {
       'capture_ready': true,
       'engine_ready': true,
       'color': 'w',
-      'recognition_action': 'show_opening',
+      'recognition_action': 'resume_on_turn',
       'recognition_stage': 'opening_required',
     };
     messenger.setMockMethodCallHandler(AndroidPlatform.channel, (call) async {
@@ -267,7 +267,7 @@ void main() {
     await tester.pump();
     await tester.pumpWidget(ChessPilotApp(controller: pilot));
     await tester.pumpAndSettle();
-    expect(find.text('Show the starting board'), findsOneWidget);
+    expect(find.text('Use Play on your turn'), findsOneWidget);
     expect(find.text('Review detected position'), findsNothing);
     expect(find.text('Confirm position'), findsNothing);
     await tester.pumpWidget(const SizedBox());
