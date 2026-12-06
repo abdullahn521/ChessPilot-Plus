@@ -5,9 +5,22 @@ adb shell wm dismiss-keyguard
 adb shell mkdir -p /data/local/tmp/plynova-evidence
 adb install -g droidfish-fdroid.apk
 mkdir -p plynova-evidence
+# Own screenrecord from adb: UiAutomation tokenizes commands and cannot safely
+# launch a quoted shell pipeline. The test triggers recording just before Reload.
+adb shell rm -f /data/local/tmp/nova-start-recording /data/local/tmp/nova-recorder.pid /data/local/tmp/plynova-evidence/gameplay.mp4
+adb shell 'while [ ! -f /data/local/tmp/nova-start-recording ]; do sleep 0.1; done
+echo $$ >/data/local/tmp/nova-recorder.pid
+exec screenrecord --size 720x1600 --bit-rate 4000000 /data/local/tmp/plynova-evidence/gameplay.mp4' >plynova-evidence/recorder.log 2>&1 &
+recorder_adb=$!
 result=0
 (cd app/android && bash ./gradlew :app:connectedDebugAndroidTest -Ptarget-platform=android-x64 \
   -Pandroid.testInstrumentationRunnerArguments.class=io.github.otakuweber.chesspilot.DroidFishOverlayTest) || result=$?
+if adb shell test -f /data/local/tmp/nova-recorder.pid; then
+  adb shell 'kill -2 "$(cat /data/local/tmp/nova-recorder.pid)"' || true
+else
+  kill "$recorder_adb" 2>/dev/null || true
+fi
+wait "$recorder_adb" || true
 adb pull /data/local/tmp/plynova-evidence/. plynova-evidence || result=1
 # Only this disposable emulator's debug package is captured.
 adb exec-out run-as io.github.abdullahn521.chesspilotplus cat files/logs/chesspilot-native.log > plynova-evidence/session.log || result=1
