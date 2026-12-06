@@ -202,3 +202,7 @@
 | HGM-07.27 | Verify ARM64 native files, alignment, package ID, certificate and APK SHA-256 | BLOCKED | Android packaging, APK archives (No Human GM APK) | 2.0.5 not modified; no new signature or install result | After Android gates, verify namespace, signer, alignment, archive and rollback. |
 | HGM-07.28 | Deliver signed separately installable verified APK and rollback package | BLOCKED | Android packaging, APK archives (No Human GM APK) | 2.0.5 not modified; no new signature or install result | After Android gates, verify namespace, signer, alignment, archive and rollback. |
 | HGM-07.29 | Publish source, automated test evidence, results, known limitations, exact next actions and rollback instructions | PARTIAL | Checklist / Human GM docs (This checkpoint) | Original document + user completion order | Reaudit on each checkpoint; preserve boundaries. |
+
+## Reproducible host qualification
+
+The isolated **Human GM host qualification** workflow rebuilds the native runner and verifies both full-history exports against the pinned official reference. It then runs paired positions with distinct opening histories and documented material-odds variants. Only JSON evidence may be uploaded; the model downloads and exports remain temporary. A queued workflow is not a passing result.
