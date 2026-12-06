@@ -106,6 +106,45 @@ class OverlayInteractionTest {
         }
     }
 
+    @Test fun localBulletBoardMovesAndStopsWithRealStockfish() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val automation = instrument.uiAutomation
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        val context = instrument.targetContext
+        val activity = instrument.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        try {
+            label(instrument, "Engine ready", timeoutMs = 90_000)
+            tap(instrument, label(instrument, "Bullet Extreme · Local practice"))
+            tap(instrument, label(instrument, "Start Bullet 1+0"))
+            label(instrument, "Your move")
+            photograph(instrument, "bullet-start")
+            tap(instrument, label(instrument, "White e2"))
+            tap(instrument, label(instrument, "e4"))
+            label(instrument, "White e4")
+            // A real reply is published only after the native board has legally advanced.
+            label(instrument, "Depth ", contains = true, timeoutMs = 15_000)
+            label(instrument, "Your move")
+            photograph(instrument, "bullet-reply")
+            tap(instrument, label(instrument, "Stop"))
+            label(instrument, "Stopped")
+            photograph(instrument, "bullet-stopped")
+        } catch (failure: Throwable) {
+            runCatching { photograph(instrument, "bullet-failure") }
+            runCatching {
+                saveEvidence(instrument, "bullet-failure.txt") {
+                    it.write(failure.stackTraceToString().toByteArray())
+                }
+            }
+            throw failure
+        } finally {
+            instrument.runOnMainSync { activity.finish() }
+        }
+    }
+
     private fun label(instrument: Instrumentation, value: String, contains: Boolean = false, timeoutMs: Long = 8_000): Rect {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         do {
