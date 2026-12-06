@@ -1,7 +1,7 @@
 name: NovaPly Bullet verified offline overlay
 on:
   push:
-    branches: [dot/novaply-overlay-device]
+    branches: [dot/novaply-overlay-device, novaply-bullet-gameplay]
 
 permissions:
   contents: read

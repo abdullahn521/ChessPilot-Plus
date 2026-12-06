@@ -23,6 +23,7 @@ class DroidFishOverlayTest {
         val activity = inst.startActivitySync(
             Intent(context, RecognitionFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as RecognitionFixtureActivity
+        var recording: ParcelFileDescriptor? = null
         try {
             val component = context.packageName + "/io.github.otakuweber.chesspilot.PilotTouchService"
             shell(automation,"settings put secure enabled_accessibility_services $component")
@@ -71,6 +72,16 @@ class DroidFishOverlayTest {
                 SystemClock.sleep(700)
             }
             check(state().optBoolean("turn_confirmed")) { "DroidFish initial capture not confirmed: " + state() }
+            // Keep the uncut recording even if the first or second move fails.
+            recording = automation.executeShellCommand(
+                "sh -c 'echo \$\$ >/data/local/tmp/nova-recorder.pid; exec screenrecord --bit-rate 4000000 " +
+                    "/data/local/tmp/plynova-evidence/gameplay.mp4'"
+            )
+            await("Recorder did not start") {
+                ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(
+                    "cat /proc/\$(cat /data/local/tmp/nova-recorder.pid)/comm"
+                )).bufferedReader().use { it.readText().trim() == "screenrecord" }
+            }
             PilotRuntime.action("reload_auto")
             await("Scoped overlay did not enter fast mode: " + state()) {
                 PlatformBridge.fastFrames(PilotRuntime.captureEpoch)
@@ -100,6 +111,10 @@ class DroidFishOverlayTest {
             }
             throw failure
         } finally {
+            recording?.let { output ->
+                shell(automation, "kill -2 \$(cat /data/local/tmp/nova-recorder.pid)")
+                ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
+            }
             inst.runOnMainSync {
                 activity.endProjection()
                 activity.finish()

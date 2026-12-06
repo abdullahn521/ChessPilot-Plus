@@ -39,6 +39,8 @@ class ProjectionService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
+    private var standbyReader: ImageReader? = null
+    private var refreshCount = 0L
     private var epoch = 0L
     private var dimensions = Pair(0, 0)
     private var rotation = 0
@@ -56,9 +58,17 @@ class ProjectionService : Service() {
             if (closing.get()) return
             try {
                 if (PlatformBridge.takeFrameRequest(epoch)) {
-                    // Static displays may not produce new buffers until the sink is reattached.
-                    display?.surface = null
-                    display?.surface = reader?.surface
+                    // A detach and reattach to the same producer can coalesce in a single
+                    // display traversal. Give the compositor a distinct output surface.
+                    val target = checkNotNull(display)
+                    val next = standbyReader ?: newReader()
+                    standbyReader = reader
+                    reader = next
+                    target.surface = next.surface
+                    refreshCount++
+                    if (refreshCount <= 3 || refreshCount % 64 == 0L) {
+                        captureNote("refresh=$refreshCount previous_ts_ns=$lastImageTimestamp")
+                    }
                 }
             } catch (error: Exception) { end("Capture refresh failed: ${error.message}") }
             frames.postDelayed(this, 50)
@@ -148,9 +158,8 @@ class ProjectionService : Service() {
         projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, token)
         val sharing = checkNotNull(projection)
         sharing.registerCallback(callback, frames)
-        val source = ImageReader.newInstance(dimensions.first, dimensions.second, PixelFormat.RGBA_8888, 3)
+        val source = newReader()
         reader = source
-        source.setOnImageAvailableListener(::captureLatestFrame, frames)
         display = sharing.createVirtualDisplay("ChessPilot shared display", dimensions.first, dimensions.second,
             resources.displayMetrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             source.surface, null, frames)
@@ -178,11 +187,15 @@ class ProjectionService : Service() {
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         else startForeground(NOTIFICATION, builder.build())
     }
+    private fun newReader() = ImageReader.newInstance(
+        dimensions.first, dimensions.second, PixelFormat.RGBA_8888, 3
+    ).also { it.setOnImageAvailableListener(::captureLatestFrame, frames) }
+
     private fun captureLatestFrame(images: ImageReader) {
         if (closing.get()) return
         val image = images.acquireLatestImage() ?: return
         image.use {
-            if (closing.get() || epoch != PilotRuntime.captureEpoch) return@use
+            if (closing.get() || images !== reader || epoch != PilotRuntime.captureEpoch) return@use
             try {
                 forwardFrame(image)
             } catch (error: Exception) { end("Screen capture failed: ${error.message}") }
@@ -244,7 +257,7 @@ class ProjectionService : Service() {
         projection?.unregisterCallback(callback)
         projection?.stop()
         // Close on the frame handler after any synchronous JNI copy has finished.
-        frames.post { reader?.close(); worker.quitSafely() }
+        frames.post { reader?.close(); standbyReader?.close(); worker.quitSafely() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
