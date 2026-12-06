@@ -22,8 +22,7 @@ else
 fi
 wait "$recorder_adb" || true
 adb pull /data/local/tmp/plynova-evidence/. plynova-evidence || result=1
-# Only this disposable emulator's debug package is captured.
-adb exec-out run-as io.github.abdullahn521.chesspilotplus cat files/logs/chesspilot-native.log > plynova-evidence/session.log || result=1
+test -s plynova-evidence/session.log || result=1
 adb logcat -d -s NovaPlyTiming ActivityManager ActivityTaskManager AndroidRuntime flutter PlyNova > plynova-evidence/emulator-logcat.txt
 if [ "$result" -ne 0 ]; then
   adb exec-out screencap -p > plynova-evidence/emulator-failure.png

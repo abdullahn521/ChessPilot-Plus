@@ -39,7 +39,14 @@ class DroidFishOverlayTest {
             context.startActivity(intent)
             await("DroidFish not foreground") {
                 val root = automation.rootInActiveWindow
-                if (root?.packageName?.toString()?.endsWith("permissioncontroller") == true) {
+                if (root?.packageName == "android" &&
+                    listOf("Pixel Launcher isn't responding", "Pixel Launcher isn’t responding")
+                        .any { find(root, it) != null }) {
+                    // Hosted Pixel launcher can ANR during boot; dismiss this unrelated
+                    // process only. Never dismiss a failure of the app under test.
+                    find(root, "Close app")?.let { tapBounds(automation, it) }
+                    false
+                } else if (root?.packageName?.toString()?.endsWith("permissioncontroller") == true) {
                     listOf("Don't allow", "Don’t allow", "Deny").firstNotNullOfOrNull { label ->
                         find(root, label)
                     }?.let { tapBounds(automation, it) }
@@ -109,10 +116,20 @@ class DroidFishOverlayTest {
             }
             throw failure
         } finally {
-            inst.runOnMainSync {
-                activity.endProjection()
-                activity.finish()
-                PilotTouchService.current?.disableSelf()
+            try {
+                // connectedDebugAndroidTest uninstalls the target afterwards.
+                val log = java.io.File(context.filesDir, "logs/chesspilot-native.log")
+                val pipes = automation.executeShellCommandRw("dd of=/data/local/tmp/plynova-evidence/session.log")
+                ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use { output ->
+                    log.inputStream().use { input -> input.copyTo(output) }
+                }
+                ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use { it.readBytes() }
+            } finally {
+                inst.runOnMainSync {
+                    activity.endProjection()
+                    activity.finish()
+                    PilotTouchService.current?.disableSelf()
+                }
             }
         }
     }
