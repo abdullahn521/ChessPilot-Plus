@@ -53,7 +53,7 @@ object PilotRuntime {
             clearQueuedActions()
             return command("stop")
         }
-        if (name in setOf("play", "set_auto", "new_game", "scan_board", "calibrate_board",
+        if (name in setOf("play", "set_auto", "new_game", "scan_board", "reload_auto", "calibrate_board",
                 "confirm_restart", "dismiss_restart")) {
             PilotTouchService.current?.cancelDelayedScan()
             val state = command("status").getJSONObject("state")

@@ -20,6 +20,7 @@ pub const MAX_SCAN_FAILURES: u8 = 6;
 pub enum ScanMode {
     Auto,
     Manual,
+    Reload,
     Calibrate,
     ConfirmRestart,
 }
@@ -28,7 +29,7 @@ impl ScanMode {
     pub fn operation(&self) -> &'static str {
         match self {
             Self::Auto => "recognition_auto",
-            Self::Manual | Self::Calibrate | Self::ConfirmRestart => "scan",
+            Self::Manual | Self::Reload | Self::Calibrate | Self::ConfirmRestart => "scan",
         }
     }
 }

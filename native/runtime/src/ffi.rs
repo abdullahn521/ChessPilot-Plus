@@ -141,6 +141,7 @@ pub fn request(value: Value) -> Result<Value, String> {
         "configure" => session.configure(&value)?,
         "new_game" => session.new_game(&value)?,
         "authorize_game" => session.authorize_game()?,
+        "reload_auto" => session.reload_auto()?,
         "scan_board" => session.scan_board(crate::recognition::ScanMode::Manual)?,
         "auto_scan" => session.scan_board(crate::recognition::ScanMode::Auto)?,
         "calibrate_board" => session.scan_board(crate::recognition::ScanMode::Calibrate)?,

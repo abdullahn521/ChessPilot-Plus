@@ -189,6 +189,23 @@ fn known_position(state: &State) -> Option<KnownPosition> {
         source: state.confirmed_source?,
     })
 }
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+fn reload_side(state: &State) -> Option<Color> {
+    if state.authorized_game
+        && state.capture_ready
+        && state.engine_ready
+        && state.turn_confirmed
+        && !state.new_game_hint
+        && state.game_result.is_none()
+        && state.recognition.outcome == Outcome::Confirmed
+        && known_position(state).is_some()
+    {
+        state.orientation
+    } else {
+        None
+    }
+}
+
 fn can_resume_untracked(state: &State) -> bool {
     state.recognition.outcome == Outcome::Context
         && !state.history_valid
@@ -802,7 +819,7 @@ impl Session {
     }
     pub fn authorize_game(&self) -> Result<(), String> {
         let mut state = lock(&self.state);
-        if matches!(state.operation, Some("play" | "auto")) {
+        if matches!(state.operation, Some("play" | "auto" | "reload_auto")) {
             return Err("Stop before authorizing a new shared board".into());
         }
         state.authorized_game = true;
@@ -849,7 +866,7 @@ impl Session {
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     pub fn scan_board(self: &Arc<Self>, mode: ScanMode) -> Result<(), String> {
         self.launch(mode.operation(), move |session, id| {
-            use crate::{desktop, recognition};
+            use crate::desktop;
             use std::time::{Duration, Instant};
 
             let (previous, saved) = {
@@ -870,7 +887,7 @@ impl Session {
             } else {
                 saved
             });
-            let (board, orientation, source) = recognition::stable_board(
+            let (board, orientation, source) = crate::recognition::stable_board(
                 &mut capture,
                 reader,
                 previous.as_deref(),
@@ -894,6 +911,62 @@ impl Session {
             )?;
             Ok(())
         })
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    fn reload_prepare(&self, id: u64) -> Result<bool, String> {
+        use crate::desktop::{self, Capture};
+        use std::time::{Duration, Instant};
+        let (previous, calibration) = {
+            let state = lock(&self.state);
+            (
+                state.history_valid.then(|| state.game.last_fen.clone()),
+                state.calibration,
+            )
+        };
+        let (mut capture, _) = desktop::open()?;
+        let mut detector = lock(&self.vision);
+        let reader = detector.as_mut().ok_or("Board detector is unavailable")?;
+        reader.calibrate(calibration);
+        let (board, orientation, source) = crate::recognition::stable_board(
+            &mut capture,
+            reader,
+            previous.as_deref(),
+            &self.cancelled,
+            Instant::now() + Duration::from_secs(3),
+        )?;
+        capture.validate_board(board.geometry)?;
+        let mut state = lock(&self.state);
+        if self.generation.load(Ordering::Acquire) != id
+            || self.cancelled.load(Ordering::Acquire)
+            || !state.authorized_game
+            || !state.capture_ready
+        {
+            return Ok(false);
+        }
+        self.accept_scan(
+            &mut state,
+            ScanMode::Reload,
+            Observation {
+                board,
+                orientation,
+                source,
+            },
+        )?;
+        if self.generation.load(Ordering::Acquire) != id {
+            // An implicit new-game reset can change the capture generation. Do not
+            // carry a start request across that boundary.
+            return Ok(false);
+        }
+        if let Some(bottom) = reload_side(&state) {
+            state.game.color_indicator = Some(bottom);
+            state.manual_color = false;
+            state.auto_mode = true;
+            state.status = "Board and side confirmed; starting Auto".into();
+            return Ok(true);
+        }
+        state.status = "Reload paused: turn or orientation not confirmed".into();
+        Ok(false)
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
@@ -962,7 +1035,10 @@ impl Session {
                     INITIAL.into()
                 },
             )
-        } else if bottom.is_some() && state.orientation.is_none_or(|known| Some(known) == bottom) {
+        } else if bottom.is_some()
+            && (mode == ScanMode::Reload
+                || state.orientation.is_none_or(|known| Some(known) == bottom))
+        {
             if state.history_valid && !previous.is_empty() {
                 if placement(&previous) == placement(&board.fen) {
                     Some(previous.clone())
@@ -1108,13 +1184,14 @@ impl Session {
             {
                 return Err("Automatic recognition is not due".into());
             }
-            if matches!(operation, "play" | "auto") {
+            if matches!(operation, "play" | "auto" | "reload_auto") {
                 if !state.authorized_game {
                     return Err(
                         "Confirm this is a local or engine-permitted game before sharing".into(),
                     );
                 }
                 if cfg!(target_os = "android")
+                    && operation != "reload_auto"
                     && !state.turn_confirmed
                     && !can_resume_untracked(&state)
                 {
@@ -1129,7 +1206,7 @@ impl Session {
                 if state.game_result.is_some() {
                     return Err("This game is over. Choose New game to play again".into());
                 }
-                if state.game.color_indicator.is_none() {
+                if operation != "reload_auto" && state.game.color_indicator.is_none() {
                     return Err("Choose your color first".into());
                 }
             }
@@ -1138,7 +1215,7 @@ impl Session {
             state.input_in_flight = false;
             state.operation = Some(operation);
             state.tablebase.clear_position();
-            state.game_lookup = matches!(operation, "play" | "auto");
+            state.game_lookup = matches!(operation, "play" | "auto" | "reload_auto");
             if !scanning {
                 state.intelligence.clear_position();
             }
@@ -1410,10 +1487,13 @@ impl Session {
         if cfg!(target_os = "android") && target.is_some() {
             return Err("Android has no desktop pointer".into());
         }
-        self.run_moves(false, target)
+        self.run_moves(false, target, false)
     }
     pub fn start_auto(self: &Arc<Self>) -> Result<(), String> {
-        self.run_moves(true, None)
+        self.run_moves(true, None, false)
+    }
+    pub fn reload_auto(self: &Arc<Self>) -> Result<(), String> {
+        self.run_moves(true, None, true)
     }
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     fn record_outcome(
@@ -1518,16 +1598,17 @@ impl Session {
         self: &Arc<Self>,
         automatic: bool,
         return_target: Option<crate::desktop::return_target::ReturnTarget>,
+        reload: bool,
     ) -> Result<(), String> {
         #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
         {
-            let _ = (automatic, return_target);
+            let _ = (automatic, return_target, reload);
             Err("Native capture/input for this platform is not connected yet".into())
         }
         #[cfg(any(windows, target_os = "linux", target_os = "android"))]
         {
             self.launch(
-                if automatic { "auto" } else { "play" },
+                if reload { "reload_auto" } else if automatic { "auto" } else { "play" },
                 move |session, id| {
                     let _owner =
                         match DESKTOP_INPUT_OWNER.try_lock() {
@@ -1539,6 +1620,9 @@ impl Session {
                             ),
                         };
                     use crate::controller::{self, Automation, Perception};
+                    if reload && !session.reload_prepare(id)? {
+                        return Ok(());
+                    }
                     let (settings, color, mut position, preferences, mut bottom, calibration) = {
                         let state = lock(&session.state);
                         if session.generation.load(Ordering::Acquire) != id {
@@ -2065,6 +2149,63 @@ mod tests {
             height: 2400,
         };
         (board, source)
+    }
+
+    #[test]
+    fn reload_selects_the_detected_bottom_only_after_authorized_confirmation() {
+        let session = Session::default();
+        let (mut board, source) = midgame_observation();
+        let mut state = lock(&session.state);
+        state.authorized_game = true;
+        state.capture_ready = true;
+        state.engine_ready = true;
+        assert_eq!(reload_side(&state), None);
+        board.fen = crate::recognition::INITIAL.into();
+        session
+            .accept_scan(
+                &mut state,
+                ScanMode::Reload,
+                Observation {
+                    board,
+                    source,
+                    orientation: Some(Color::Black),
+                },
+            )
+            .unwrap();
+        assert_eq!(reload_side(&state), Some(Color::Black));
+        assert!(state.game.last_fen.contains(" w "));
+        state.authorized_game = false;
+        assert_eq!(reload_side(&state), None);
+        state.authorized_game = true;
+        state.orientation = None;
+        assert_eq!(reload_side(&state), None);
+        state.orientation = Some(Color::Black);
+        state.turn_confirmed = false;
+        assert_eq!(reload_side(&state), None);
+    }
+
+    #[test]
+    fn reload_does_not_convert_unknown_midgame_into_turn_confirmation() {
+        let session = Session::default();
+        let (board, source) = midgame_observation();
+        let mut state = lock(&session.state);
+        state.authorized_game = true;
+        state.capture_ready = true;
+        state.engine_ready = true;
+        session
+            .accept_scan(
+                &mut state,
+                ScanMode::Reload,
+                Observation {
+                    board,
+                    source,
+                    orientation: None,
+                },
+            )
+            .unwrap();
+        assert!(state.recognition.outcome == Outcome::Context);
+        assert_eq!(reload_side(&state), None);
+        assert!(state.game.last_fen.is_empty());
     }
 
     #[test]

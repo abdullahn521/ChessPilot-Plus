@@ -38,6 +38,7 @@ fn fake_engine() {
         return;
     };
     let mut readiness_checks = 0;
+    let mut exact_local = None;
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         if mode == "silent" {
@@ -61,6 +62,19 @@ fn fake_engine() {
                 }
             }
             "stop" if matches!(mode.as_str(), "stop" | "adaptive" | "swing") => println!("bestmove e2e4"),
+            _ if mode == "local_history" && line.starts_with("position fen ") => {
+                exact_local = if line == format!("position fen {START} moves e2e4") { Some("e7e5") }
+                    else if line == format!("position fen {START} moves d2d4") { Some("d7d5") }
+                    else { None };
+            }
+            _ if mode == "local_history" && line.starts_with("go movetime ") => {
+                if let Some(reply) = exact_local {
+                    println!("info depth 7 score cp 12 pv {reply}");
+                    println!("bestmove {reply}");
+                } else {
+                    println!("bestmove e2e4");
+                }
+            }
             _ if line.starts_with("go movetime ") => {
                 let root = if mode == "swing" { "d2d4" } else { "e2e4" };
                 println!("info depth 5 score cp 20 pv e2e4");
@@ -604,4 +618,59 @@ fn real_stockfish_opening_checkmate_and_persistent_reuse() {
         .best_move
         .is_some());
     assert_ne!(pid, engine.process_id());
+}
+
+#[test]
+fn local_bullet_passes_exact_history_and_reuses_validated_result() {
+    use chesspilot_runtime::local_bullet::{ClockBudget, LocalBullet, LocalPosition};
+    let mut bullet = LocalBullet::default();
+    let mut engine = service("local_history");
+    let cancelled = AtomicBool::new(false);
+    bullet.start(LocalPosition::from_fen(START).unwrap());
+    assert!(bullet.advance("e2e4".parse().unwrap()));
+    let budget = ClockBudget {
+        search: Duration::from_millis(150),
+        reserve: Duration::from_millis(20),
+    };
+    let (from_engine, hit) = bullet
+        .select(&mut engine, budget, &cancelled)
+        .unwrap()
+        .unwrap();
+    assert_eq!(from_engine.to_string(), "e7e5");
+    assert!(!hit);
+    assert_eq!(
+        bullet.select(&mut engine, budget, &cancelled).unwrap(),
+        Some((from_engine, true))
+    );
+    cancelled.store(true, Ordering::Release);
+    assert!(bullet
+        .select(&mut engine, budget, &cancelled)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn local_bullet_can_prepare_two_opponent_replies_without_playing_them() {
+    use chesspilot_runtime::local_bullet::{LocalBullet, LocalPosition};
+    let mut bullet = LocalBullet::default();
+    let mut engine = service("local_history");
+    let cancelled = AtomicBool::new(false);
+    engine.initialize(&cancelled).unwrap();
+    bullet.start(LocalPosition::from_fen(START).unwrap());
+    let replies = ["e2e4".parse().unwrap(), "d2d4".parse().unwrap()];
+    assert_eq!(
+        bullet
+            .prepare(
+                &mut engine,
+                &replies,
+                Duration::from_millis(180),
+                &cancelled
+            )
+            .unwrap(),
+        2
+    );
+    assert_eq!(bullet.position().unwrap().history().len(), 0);
+    assert_eq!(bullet.cached_move(), None);
+    assert!(bullet.advance(replies[1]));
+    assert_eq!(bullet.cached_move().unwrap().to_string(), "d7d5");
 }

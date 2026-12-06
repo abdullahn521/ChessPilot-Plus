@@ -9,6 +9,7 @@ pub mod ffi;
 mod history;
 pub mod installer;
 mod intelligence;
+pub mod local_bullet;
 mod preferences;
 mod recognition;
 pub mod resources;

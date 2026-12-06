@@ -491,12 +491,50 @@ impl EngineService {
             cancelled,
             &mut progress,
             self.timeouts,
+            None,
         );
         if result.is_err() {
             self.cleanup();
         }
         result
     }
+    /// Local-only search with full legal move history. The local board owns state
+    /// commitment, so this skips the engine's secondary FEN request and ready barrier.
+    pub fn search_local(
+        &mut self,
+        position: &crate::local_bullet::LocalPosition,
+        budget: Duration,
+        cancelled: &AtomicBool,
+    ) -> io::Result<Analysis> {
+        if budget.is_zero() || budget > Duration::from_millis(250) {
+            return Err(invalid(
+                "Local Bullet budget must be greater than zero and at most 250 ms",
+            ));
+        }
+        if cancelled.load(Ordering::Acquire) {
+            return Err(interrupted());
+        }
+        self.clear_ponder()?;
+        self.initialize(cancelled)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(interrupted());
+        }
+        let result = self.process.as_mut().expect("Initialized above").analyze(
+            SearchMode::Time(milliseconds(budget).max(1)),
+            false,
+            1,
+            position.starting_fen(),
+            cancelled,
+            &mut |_| {},
+            self.timeouts,
+            Some(position.history()),
+        );
+        if result.is_err() {
+            self.cleanup();
+        }
+        result
+    }
+
     /// Stockfish's depth-one perft lists legal moves without running an evaluation search.
     pub fn legal_moves(&mut self, fen: &str, cancelled: &AtomicBool) -> io::Result<Vec<String>> {
         self.clear_ponder()?;
@@ -779,9 +817,19 @@ impl EngineProcess {
         cancelled: &AtomicBool,
         progress: &mut impl FnMut(&Analysis),
         timeouts: Timeouts,
+        local_history: Option<&[chess::ChessMove]>,
     ) -> io::Result<Analysis> {
         if !ponder_hit {
-            self.send(&format!("position fen {fen}"))?;
+            if let Some(moves) = local_history.filter(|moves| !moves.is_empty()) {
+                use std::fmt::Write as _;
+                let mut position = format!("position fen {fen} moves");
+                for mv in moves {
+                    let _ = write!(&mut position, " {mv}");
+                }
+                self.send(&position)?;
+            } else {
+                self.send(&format!("position fen {fen}"))?;
+            }
         }
         let budget = mode.time_limit();
         let started = Instant::now();
@@ -905,11 +953,13 @@ impl EngineProcess {
         if budget.is_some() && Instant::now() > hard_deadline {
             return Err(timeout());
         }
-        if let Some(value) = &analysis.best_move {
-            analysis.updated_fen =
-                Some(self.position_after(fen, value, cancelled, timeouts.handshake)?);
+        if local_history.is_none() {
+            if let Some(value) = &analysis.best_move {
+                analysis.updated_fen =
+                    Some(self.position_after(fen, value, cancelled, timeouts.handshake)?);
+            }
+            self.ready(timeouts.handshake, cancelled)?;
         }
-        self.ready(timeouts.handshake, cancelled)?;
         Ok(analysis)
     }
 }

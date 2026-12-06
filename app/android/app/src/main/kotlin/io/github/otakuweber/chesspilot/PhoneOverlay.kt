@@ -439,11 +439,9 @@ internal class PhoneOverlay(
         reset = icon(R.drawable.pn_reset, "Reset game") {
             when (recoveryAction()) {
                 "capture" -> Toast.makeText(service, "Reconnect screen sharing in PlyNova", Toast.LENGTH_SHORT).show()
-                "select_side" -> switchSide()
                 "confirm_restart" -> command("confirm_restart")
-                "scan", "resume_on_turn" -> command("scan_board")
-                "choose_resume_side" -> switchSide()
-                else -> command("new_game")
+                "reset_context" -> command("new_game")
+                else -> if (inputReady()) command("reload_auto") else false
             }
             reset?.let { button ->
                 if (animated()) button.animate().cancel()
@@ -499,7 +497,7 @@ internal class PhoneOverlay(
     }
 
     private fun operationActive() = state.optBoolean("auto_mode") ||
-        state.optString("status") == "Stopping..." || state.optString("operation") in setOf("play", "auto", "scan")
+        state.optString("status") == "Stopping..." || state.optString("operation") in setOf("play", "auto", "scan", "reload_auto")
 
     private fun recoveryAction() = state.optString("recognition_action",
         if (state.optBoolean("turn_confirmed")) "reset" else "scan")
@@ -557,7 +555,8 @@ internal class PhoneOverlay(
             snapshot.optBoolean("ponder_active") -> "Pondering"
             snapshot.optString("status") == "Stopping..." -> "Stopping"
             snapshot.optJSONObject("search_identity")?.optBoolean("live") == true -> "Thinking"
-            snapshot.optString("operation") in setOf("scan", "recognition_auto") -> "Scanning"
+            snapshot.optString("operation") in setOf("scan", "recognition_auto") ||
+                snapshot.optString("operation") == "reload_auto" && !automatic -> "Scanning"
             snapshot.optString("status").startsWith("Waiting") && busy -> "Waiting for opponent"
             recoveryAction() == "choose_resume_side" -> "Choose your side"
             recoveryAction() == "resume_on_turn" -> "Your turn & side at bottom? Play"
@@ -596,13 +595,9 @@ internal class PhoneOverlay(
             }
             contentDescription = when (action) {
                 "confirm_restart" -> "Confirm new game. Hold to dismiss"
-                "resume_on_turn" -> "Rescan current board"
-                "choose_resume_side" -> "Choose your playing side"
                 "reset_context" -> "Reset game to recognise a different position"
                 "capture" -> "Reconnect screen sharing in PlyNova"
-                "select_side" -> "Choose playing side"
-                "scan" -> "Scan board. Hold to reset game"
-                else -> "Reset game"
+                else -> "Reload board and start Auto when confirmed. Hold to reset game"
             }
             tooltipTextCompat(contentDescription.toString())
             imageTintList = if (recovery) statusTint else iconTint
