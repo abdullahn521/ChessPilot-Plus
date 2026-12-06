@@ -40,18 +40,8 @@ impl OnnxPredictor {
                     .map_err(|e| e.to_string())?;
                 *initialized = Some(runtime);
             }
-            let builder = Session::builder().map_err(|e| e.to_string())?;
-            // Keep the Android detector from spinning on idle worker cores
-            // or competing with capture, rendering and Stockfish for every core.
-            // This changes scheduling only; the model, pixels and validation
-            // deadlines are unchanged. Qualify on-device before release.
-            #[cfg(target_os = "android")]
-            let builder = builder
-                .with_intra_threads(2)
-                .and_then(|builder| builder.with_intra_op_spinning(false))
-                .and_then(|builder| builder.with_inter_op_spinning(false))
-                .map_err(|e| e.to_string())?;
-            let session = builder
+            let session = Session::builder()
+                .map_err(|e| e.to_string())?
                 .commit_from_file(model)
                 .map_err(|e| e.to_string())?;
             if session.inputs.len() != 1 || session.outputs.len() != 1 {
