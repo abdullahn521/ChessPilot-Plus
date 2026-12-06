@@ -401,11 +401,7 @@ fn played(state: &mut State, outcome: MoveOutcome) -> Result<(), String> {
             );
             // A fast opponent can reply before the first post-input frame.
             // Verification allows that exact legal successor of our own move.
-            let own_fen = outcome
-                .analysis
-                .updated_fen
-                .as_deref()
-                .unwrap_or(&position.fen);
+            let own_fen = outcome.intermediate_fen.as_deref().unwrap_or(&position.fen);
             state
                 .history
                 .observe(&state.game.last_fen, own_fen, Some(&outcome.analysis));
@@ -2173,6 +2169,7 @@ mod tests {
             MoveOutcome {
                 analysis,
                 confirmed_fen: Some(after_reply.into()),
+                intermediate_fen: Some(after_own.into()),
                 geometry,
                 source,
             },
@@ -2228,6 +2225,7 @@ mod tests {
                             metrics: Default::default(),
                             ponder_move: None,
                         },
+                        intermediate_fen: None,
                         confirmed_fen: confirmed.then(|| "k7/1Q6/2K5/8/8/8/8/8 b - - 1 1".into()),
                         geometry: chesspilot_core::board::BoardGeometry::new(0., 0., 80.).unwrap(),
                         source: CaptureBounds {

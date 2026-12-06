@@ -320,6 +320,7 @@ pub struct KnownPosition {
 pub struct MoveOutcome {
     pub analysis: Analysis,
     pub confirmed_fen: Option<String>,
+    pub intermediate_fen: Option<String>,
     pub geometry: BoardGeometry,
     pub source: CaptureBounds,
 }
@@ -543,6 +544,9 @@ fn verify_fresh_move(
                     if let Some((prior, first)) = &confirmation {
                         if prior == &next {
                             if timestamp.saturating_sub(*first) >= 12_000_000 {
+                                log::debug!(target:"timing",
+                                    "post_input_confirmed includes_reply={} first_source_ns={first} confirming_source_ns={timestamp}",
+                                    next != expected);
                                 return Ok(next);
                             }
                             continue;
@@ -839,6 +843,7 @@ pub fn play_position(
                     ponder_move: None,
                 },
                 confirmed_fen: None,
+                intermediate_fen: None,
                 geometry: known.geometry,
                 source: known.source,
             });
@@ -909,7 +914,7 @@ pub fn play_position(
         fields.join(" ")
     };
     check(cancelled)?;
-    let mut analysis = engine
+    let analysis = engine
         .analyze(settings.depth, &fen, cancelled, &mut |analysis| {
             progress(Progress::Analysis(analysis.clone()))
         })
@@ -920,6 +925,7 @@ pub fn play_position(
         return Ok(MoveOutcome {
             analysis,
             confirmed_fen: None,
+            intermediate_fen: None,
             geometry: original.board.geometry,
             source: original.source,
         });
@@ -1050,8 +1056,8 @@ pub fn play_position(
         validation_ms,
         confirmed_ms: recognition_ms + response_start.elapsed().as_millis() as u64,
     });
-    analysis.updated_fen = Some(canonical_expected);
     Ok(MoveOutcome {
+        intermediate_fen: (canonical_expected != confirmed_fen).then_some(canonical_expected),
         confirmed_fen: Some(confirmed_fen),
         geometry: current.board.geometry,
         source: current.source,
