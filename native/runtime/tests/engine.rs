@@ -61,6 +61,10 @@ fn fake_engine() {
                     println!("readyok");
                 }
             }
+            "stop" if mode == "late_ack" => {
+                std::thread::sleep(Duration::from_millis(45));
+                println!("bestmove e2e4");
+            }
             "stop" if matches!(mode.as_str(), "stop" | "adaptive" | "swing") => println!("bestmove e2e4"),
             _ if mode == "local_history" && line.starts_with("position fen ") => {
                 exact_local = if line == format!("position fen {START} moves e2e4") { Some("e7e5") }
@@ -673,4 +677,17 @@ fn local_bullet_can_prepare_two_opponent_replies_without_playing_them() {
     assert_eq!(bullet.cached_move(), None);
     assert!(bullet.advance(replies[1]));
     assert_eq!(bullet.cached_move().unwrap().to_string(), "d7d5");
+}
+
+#[test]
+fn consecutive_timed_searches_consume_their_own_delayed_bestmove() {
+    let mut engine = service("late_ack");
+    engine.mode = SearchMode::Time(80);
+    for _ in 0..2 {
+        let result = engine
+            .get_best_move(20, START, &AtomicBool::new(false), |_, _| {})
+            .unwrap();
+        assert_eq!(result.best_move.as_deref(), Some("e2e4"));
+        assert_eq!(result.metrics.reason, "budget");
+    }
 }

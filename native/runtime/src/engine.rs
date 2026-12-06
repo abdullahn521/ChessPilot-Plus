@@ -896,7 +896,6 @@ impl EngineProcess {
                 None => self.send(&format!("go depth {depth}"))?,
             }
         }
-        let hard_deadline = started + budget.unwrap_or(timeouts.search + timeouts.stop);
         let mut deadline = started + soft_stop;
         let mut stability = Stability::default();
         let mut analysis = Analysis {
@@ -929,8 +928,13 @@ impl EngineProcess {
             if let Some(reason) = reason.filter(|_| !analysis.stopped) {
                 self.send("stop")?;
                 analysis.stopped = true;
-                deadline = (now + timeouts.stop).min(hard_deadline);
+                // The move budget limits thinking. UCI requires us to consume
+                // bestmove after stop before issuing another search on this process.
+                deadline = now + timeouts.stop;
                 analysis.metrics.reason = reason;
+            }
+            if analysis.stopped && now >= deadline {
+                return Err(timeout());
             }
             let poll = deadline.min(now + Duration::from_millis(5));
             let line = match self.receive(poll) {
@@ -994,16 +998,10 @@ impl EngineProcess {
                 }
                 break;
             }
-            if budget.is_some() && Instant::now() >= hard_deadline {
-                return Err(timeout());
-            }
         }
         analysis.metrics.elapsed_ms = milliseconds(started.elapsed());
         if cancelled.load(Ordering::Acquire) {
             return Err(interrupted());
-        }
-        if budget.is_some() && Instant::now() > hard_deadline {
-            return Err(timeout());
         }
         if local_history.is_none() {
             if let Some(value) = &analysis.best_move {
