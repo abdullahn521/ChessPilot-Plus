@@ -1,0 +1,40 @@
+name: PlyNova Bullet Strength
+on:
+  push:
+    branches: [dot/plynova-bullet-strength]
+permissions:
+  contents: read
+jobs:
+  pair:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        clock: ['1+0', '1+1', '2+1']
+        shard: [0, 1, 2, 3]
+    env:
+      RUSTUP_TOOLCHAIN: 1.92.0
+      BULLET_CLOCK: ${{ matrix.clock }}
+      BULLET_SHARD: ${{ matrix.shard }}
+      BULLET_REPORT: ${{ github.workspace }}/bullet-strength.jsonl
+      CHESSPILOT_LOG_DIR: ${{ runner.temp }}/bench-logs
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin the actual app engine revision
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal
+          curl -fsSL --retry 3 https://github.com/official-stockfish/Stockfish/releases/download/stockfish-dev-20261130-96b1f64e/stockfish-linux-x86-64-universal.tar.gz -o "$RUNNER_TEMP/sf.tgz"
+          tar -xf "$RUNNER_TEMP/sf.tgz" -C "$RUNNER_TEMP"
+          engine="$RUNNER_TEMP/stockfish/stockfish-linux-x86-64-universal"
+          echo "f444a70f0df3072b543cb58c45e48d96126095b67a294eb27bf8688985f40761  $engine" | sha256sum --check
+          echo "CHESSPILOT_STOCKFISH=$engine" >> "$GITHUB_ENV"
+      - name: Play both sides of ten independent opening pairs
+        run: cargo test --locked --release --manifest-path native/Cargo.toml -p chesspilot-runtime --lib paired_bullet_extreme_strength -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strength-${{ matrix.clock }}-${{ matrix.shard }}
+          path: bullet-strength.jsonl
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,463 @@
+{
+  "samples": [
+    {
+      "mode": "fresh_45ms",
+      "rank": 1,
+      "latency_us": 52857.633,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_hit",
+      "rank": 1,
+      "latency_us": 47546.883,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 1,
+      "latency_us": 22.554,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 2,
+      "latency_us": 50888.54,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 2,
+      "latency_us": 46505.429,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 2,
+      "latency_us": 22.243,
+      "agrees": false
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 3,
+      "latency_us": 50943.333,
+      "agrees": false
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 3,
+      "latency_us": 47039.263,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 3,
+      "latency_us": 26.28,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 4,
+      "latency_us": 52151.925,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 4,
+      "latency_us": 46684.564,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_miss",
+      "rank": 4,
+      "latency_us": 45841.588,
+      "agrees": false
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 1,
+      "latency_us": 50772.845,
+      "agrees": false
+    },
+    {
+      "mode": "native_ponder_hit",
+      "rank": 1,
+      "latency_us": 45942.189,
+      "agrees": false
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 1,
+      "latency_us": 23.485,
+      "agrees": false
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 2,
+      "latency_us": 52853.744,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 2,
+      "latency_us": 46181.655,
+      "agrees": false
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 2,
+      "latency_us": 30.937,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 3,
+      "latency_us": 52320.695,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 3,
+      "latency_us": 46387.701,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 3,
+      "latency_us": 44.076,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 4,
+      "latency_us": 52685.095,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 4,
+      "latency_us": 46642.235,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_miss",
+      "rank": 4,
+      "latency_us": 46278.916,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 1,
+      "latency_us": 50987.289,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_hit",
+      "rank": 1,
+      "latency_us": 46719.741,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 1,
+      "latency_us": 23.635,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 2,
+      "latency_us": 51694.055,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 2,
+      "latency_us": 45642.658,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 2,
+      "latency_us": 21.683,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 3,
+      "latency_us": 52997.772,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 3,
+      "latency_us": 45706.853,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 3,
+      "latency_us": 14.111,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 4,
+      "latency_us": 50509.714,
+      "agrees": false
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 4,
+      "latency_us": 46055.049,
+      "agrees": false
+    },
+    {
+      "mode": "three_branch_miss",
+      "rank": 4,
+      "latency_us": 45715.931,
+      "agrees": false
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 1,
+      "latency_us": 52786.125,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_hit",
+      "rank": 1,
+      "latency_us": 45469.794,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 1,
+      "latency_us": 19.9,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 2,
+      "latency_us": 53404.743,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 2,
+      "latency_us": 45817.009,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 2,
+      "latency_us": 19.479,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 3,
+      "latency_us": 52105.303,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 3,
+      "latency_us": 45511.467,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 3,
+      "latency_us": 21.092,
+      "agrees": false
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 4,
+      "latency_us": 50949.029,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 4,
+      "latency_us": 46778.238,
+      "agrees": false
+    },
+    {
+      "mode": "three_branch_miss",
+      "rank": 4,
+      "latency_us": 45550.517,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 1,
+      "latency_us": 53064.835,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_hit",
+      "rank": 1,
+      "latency_us": 45522.333,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 1,
+      "latency_us": 28.083,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 2,
+      "latency_us": 51837.139,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 2,
+      "latency_us": 46366.237,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 2,
+      "latency_us": 21.333,
+      "agrees": false
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 3,
+      "latency_us": 51002.425,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 3,
+      "latency_us": 46095.498,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 3,
+      "latency_us": 21.192,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 4,
+      "latency_us": 53417.303,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 4,
+      "latency_us": 45802.096,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_miss",
+      "rank": 4,
+      "latency_us": 46218.098,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 1,
+      "latency_us": 51129.281,
+      "agrees": false
+    },
+    {
+      "mode": "native_ponder_hit",
+      "rank": 1,
+      "latency_us": 45658.554,
+      "agrees": false
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 1,
+      "latency_us": 22.294,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 2,
+      "latency_us": 51514.913,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 2,
+      "latency_us": 45975.151,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 2,
+      "latency_us": 27.442,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 3,
+      "latency_us": 51185.996,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 3,
+      "latency_us": 47172.803,
+      "agrees": true
+    },
+    {
+      "mode": "three_branch_hit",
+      "rank": 3,
+      "latency_us": 27.031,
+      "agrees": true
+    },
+    {
+      "mode": "fresh_45ms",
+      "rank": 4,
+      "latency_us": 50618.22,
+      "agrees": true
+    },
+    {
+      "mode": "native_ponder_miss",
+      "rank": 4,
+      "latency_us": 46224.342,
+      "agrees": false
+    },
+    {
+      "mode": "three_branch_miss",
+      "rank": 4,
+      "latency_us": 47097.569,
+      "agrees": true
+    }
+  ],
+  "summary": {
+    "fresh_45ms": {
+      "samples": 24,
+      "matches_deeper_search": 20,
+      "median_ms": 51.7656
+    },
+    "native_ponder_hit": {
+      "samples": 6,
+      "matches_deeper_search": 4,
+      "median_ms": 45.8004
+    },
+    "three_branch_hit": {
+      "samples": 18,
+      "matches_deeper_search": 14,
+      "median_ms": 0.0224
+    },
+    "native_ponder_miss": {
+      "samples": 18,
+      "matches_deeper_search": 14,
+      "median_ms": 46.203
+    },
+    "three_branch_miss": {
+      "samples": 6,
+      "matches_deeper_search": 4,
+      "median_ms": 46.0298
+    }
+  }
+}
