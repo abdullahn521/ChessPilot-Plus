@@ -2,7 +2,7 @@ name: PlyNova Android ARM64
 
 on:
   push:
-    branches: [plynova-v2, plynova-v2-overlay-fix]
+    branches: [plynova-v2, plynova-v2-overlay-fix, dot/plynova-review-loop]
     paths: ['app/**', 'native/**', 'assets/**', 'tool/**', '.github/workflows/chesspilot-plus-android.yml']
   workflow_dispatch:
 
