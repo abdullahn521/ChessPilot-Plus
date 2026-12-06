@@ -23,7 +23,7 @@ fi
 wait "$recorder_adb" || true
 adb pull /data/local/tmp/plynova-evidence/. plynova-evidence || result=1
 test -s plynova-evidence/session.log || result=1
-adb logcat -d -s NovaPlyTiming ActivityManager ActivityTaskManager AndroidRuntime flutter PlyNova > plynova-evidence/emulator-logcat.txt
+adb logcat -d -s NovaPlyTiming PlyNovaCapture ActivityManager ActivityTaskManager AndroidRuntime flutter PlyNova > plynova-evidence/emulator-logcat.txt
 if [ "$result" -ne 0 ]; then
   adb exec-out screencap -p > plynova-evidence/emulator-failure.png
 fi
