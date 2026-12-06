@@ -3,7 +3,7 @@ set -euo pipefail
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell mkdir -p /data/local/tmp/plynova-evidence
-adb install droidfish-fdroid.apk
+adb install -g droidfish-fdroid.apk
 mkdir -p plynova-evidence
 result=0
 (cd app/android && bash ./gradlew :app:connectedDebugAndroidTest -Ptarget-platform=android-x64 \

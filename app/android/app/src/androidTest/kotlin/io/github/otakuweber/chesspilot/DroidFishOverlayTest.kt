@@ -40,7 +40,16 @@ class DroidFishOverlayTest {
             val intent = checkNotNull(context.packageManager.getLaunchIntentForPackage("org.petero.droidfish"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            await("DroidFish not foreground") { automation.rootInActiveWindow?.packageName == "org.petero.droidfish" }
+            await("DroidFish not foreground") {
+                val root = automation.rootInActiveWindow
+                if (root?.packageName?.toString()?.endsWith("permissioncontroller") == true) {
+                    // A fresh emulator may ask the external app for storage. It is not needed for this test.
+                    listOf("Don't allow", "Don’t allow", "Deny").firstNotNullOfOrNull { label ->
+                        find(root, label)
+                    }?.let { tapBounds(automation, it) }
+                    false
+                } else root?.packageName == "org.petero.droidfish"
+            }
             tap(automation,"org.petero.droidfish:id/modeButton")
             tap(automation,"Play White")
             await("DroidFish did not return to the game") { automation.rootInActiveWindow?.packageName == "org.petero.droidfish" }
@@ -104,7 +113,10 @@ class DroidFishOverlayTest {
             target = find(automation.rootInActiveWindow,label)
             target != null
         }
-        val r = checkNotNull(target)
+        tapBounds(automation, checkNotNull(target))
+    }
+
+    private fun tapBounds(automation: UiAutomation, r: Rect) {
         val now = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
             val event = MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,r.exactCenterX(),r.exactCenterY(),0)
