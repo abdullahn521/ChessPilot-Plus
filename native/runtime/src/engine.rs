@@ -209,6 +209,7 @@ pub struct EngineService {
     last_diagnostics: Vec<String>,
     pub mode: SearchMode,
     pub identity: Option<String>,
+    pub network_name: Option<String>,
     pub startup_ms: Option<u64>,
     tuning: Option<(u32, u32, u32)>,
     practice_openings: VecDeque<(crate::local_bullet::LocalPosition, Analysis)>,
@@ -254,6 +255,7 @@ impl EngineService {
             last_diagnostics: Vec::new(),
             mode: SearchMode::Depth,
             identity: None,
+            network_name: None,
             startup_ms: None,
             tuning: None,
             practice_openings: VecDeque::new(),
@@ -279,10 +281,14 @@ impl EngineService {
         process.send("uci")?;
         let deadline = Instant::now() + self.timeouts.handshake;
         self.identity = None;
+        self.network_name = None;
         loop {
             let line = process.receive_cancellable(deadline, cancelled)?;
             if let Some(name) = line.strip_prefix("id name ") {
                 self.identity = Some(name.chars().take(120).collect());
+            }
+            if let Some(network) = line.strip_prefix("option name EvalFile type string default ") {
+                self.network_name = display_network_name(network);
             }
             if line == "uciok" {
                 break;
@@ -290,6 +296,9 @@ impl EngineService {
         }
         for option in &self.options {
             process.send(option)?;
+            if let Some(network) = option.strip_prefix("setoption name EvalFile value ") {
+                self.network_name = display_network_name(network);
+            }
         }
         if let Some((threads, hash, lines)) = self.tuning {
             Self::apply_tuning(&mut process, threads, hash, lines)?;
@@ -1035,6 +1044,25 @@ impl Drop for EngineProcess {
         }
     }
 }
+// UCI reports the configured network filename, not whether inference has
+// measured or confirmed its numerical behavior. Never expose local paths.
+fn display_network_name(value: &str) -> Option<String> {
+    let name = value.trim().rsplit(['/', '\\']).next()?;
+    (!name.is_empty() && name.len() <= 128 && name != "<empty>"
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+        .then(|| name.to_owned())
+}
+
+#[cfg(test)]
+#[test]
+fn network_metadata_displays_basename_only_counts_no_unknown_value() {
+    assert_eq!(display_network_name("/private/nn-test.nnue").as_deref(),Some("nn-test.nnue"));
+    assert_eq!(display_network_name(r"C:\private\net.nnue").as_deref(),Some("net.nnue"));
+    assert!(display_network_name("<empty>").is_none());
+    assert!(display_network_name("foo
+bar").is_none());
+}
+
 fn milliseconds(duration: Duration) -> u64 {
     duration.as_millis().min(u64::MAX as u128) as u64
 }

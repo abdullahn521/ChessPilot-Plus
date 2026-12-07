@@ -20,6 +20,16 @@ val selectedTargets = providers.gradleProperty("target-platform")
         checkNotNull(nativePlatforms[platform]) { "Unsupported Android target: $platform" }
     }
 val humanGmPreview = providers.gradleProperty("plynovaHumanGmPreview").orNull == "true"
+val gemmaSha = providers.gradleProperty("plynovaGemmaSha256").orNull.orEmpty()
+val localCoach = providers.gradleProperty("plynovaLocalCoach").orNull == "true"
+if (localCoach) {
+    check(humanGmPreview && selectedTargets.all { it.abi == "arm64-v8a" }) {
+        "Local Coach is restricted to an explicit ARM64 Human GM preview."
+    }
+    check(gemmaSha.matches(Regex("[0-9a-fA-F]{64}"))) {
+        "Provide the official private model digest after verifying its license and source."
+    }
+}
 val splitPerAbi = providers.gradleProperty("split-per-abi").orNull.toBoolean()
 val sourceCommit = providers.gradleProperty("plynovaSourceCommit").orElse(
     providers.exec {
@@ -54,9 +64,14 @@ android {
     }
 
     buildFeatures { buildConfig = true }
+    sourceSets.getByName("main").java.srcDir(
+        if (localCoach) "src/humanGmConversation/kotlin" else "src/noHumanGmConversation/kotlin"
+    )
     defaultConfig {
         buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
         buildConfigField("boolean", "HUMAN_GM_PREVIEW", humanGmPreview.toString())
+        buildConfigField("boolean", "HUMAN_GM_LOCAL_COACH", localCoach.toString())
+        buildConfigField("String", "HUMAN_GM_GEMMA_SHA", "\"${if (localCoach) gemmaSha.lowercase() else ""}\"")
         applicationId = "io.github.abdullahn521.chesspilotplus" + if (humanGmPreview) ".humangmpreview" else ""
         minSdk = flutter.minSdkVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -166,6 +181,7 @@ android.sourceSets.getByName("main").apply {
 tasks.named("preBuild") { dependsOn(packageNative, packageAssets) }
 
 dependencies {
+    if (localCoach) implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     // Android runtime exposes the C API used by the pinned ort binding; native device tests remain required.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     testImplementation("junit:junit:4.13.2")

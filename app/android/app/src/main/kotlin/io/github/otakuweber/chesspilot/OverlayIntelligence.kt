@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.Locale
@@ -24,13 +25,18 @@ internal class OverlayIntelligence(
     private val coach = coachRequest?.let { LiveCoachPane(context, it, coachGuidance) }
     private var showingCoach = coach != null
     private var metricsAdvance: TextView? = null
+    private val enhancedStats = coachRequest != null
+    private val stats = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val scrollStats = if (enhancedStats && !compact) {
+        ScrollView(context).apply { addView(stats, android.widget.FrameLayout.LayoutParams(-1, -2)) }
+    } else null
     private var snapshot = JSONObject()
     private val identity = line(10f, 0xFFC7B6F8.toInt())
     private val title = line(13f, Color.WHITE).apply {
         text = "PlyNova Intelligence"
         setTypeface(null, Typeface.BOLD)
     }
-    private val details = List(if (compact) 3 else 9) { line(11f, 0xFFE4DFF0.toInt()) }
+    private val details = List(if (compact) 3 else if (enhancedStats) 15 else 9) { line(11f, 0xFFE4DFF0.toInt()) }
 
     init {
         val toolbar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -44,14 +50,16 @@ internal class OverlayIntelligence(
         }
         if (compact) {
             metricsAdvance = action("›", "Next intelligence page") {
-                page = (page + 1) % 3
+                page = (page + 1) % (if (enhancedStats) 5 else 3)
                 update(snapshot)
             }.also { toolbar.addView(it) }
         }
         toolbar.addView(action("×", "Close PlyNova Intelligence", close))
         view.addView(toolbar)
         view.addView(identity)
-        for (detail in details) view.addView(detail)
+        for (detail in details) stats.addView(detail)
+        if (scrollStats != null) view.addView(scrollStats, LinearLayout.LayoutParams(-1, 0, 1f))
+        else view.addView(stats)
         coach?.let { view.addView(it.view, LinearLayout.LayoutParams(-1, 0, 1f)) }
     }
 
@@ -80,10 +88,10 @@ internal class OverlayIntelligence(
         fun visibility(show: Boolean) = if (show) android.view.View.VISIBLE else android.view.View.GONE
         coach?.setShowing(showingCoach)
         coach?.view?.visibility = visibility(showingCoach)
-        title.text = if (showingCoach) "Live Coach" else "PlyNova Intelligence"
+        title.text = if (showingCoach) "Live Coach" else if (enhancedStats) "Engine Intelligence" else "PlyNova Intelligence"
         identity.visibility = visibility(!showingCoach)
         metricsAdvance?.visibility = visibility(!showingCoach)
-        for (detail in details) detail.visibility = visibility(!showingCoach)
+        (scrollStats ?: stats).visibility = visibility(!showingCoach)
         if (showingCoach) {
             coach?.update(next)
             return
@@ -130,7 +138,7 @@ internal class OverlayIntelligence(
         val nodes = metrics?.field("nodes") ?: "—"
         val reason = metrics?.field("reason") ?: "—"
         val line = variation?.ifBlank { "—" } ?: "—"
-        val value = listOf(
+        val original = listOf(
             "Eval $evaluation   ·   Depth $depth/$selective",
             "Time $elapsed   ·   NPS $nps",
             "Nodes $nodes",
@@ -140,6 +148,23 @@ internal class OverlayIntelligence(
             "Reason $reason",
             recognition,
             endgame,
+        )
+        val timing = next.optJSONObject("timing").takeIf {
+            it?.optLong("generation", -1) == next.optLong("generation", -2)
+        }
+        val measured = listOfNotNull(
+            timing?.field("recognition_ms")?.let { "Recognition $it ms" },
+            timing?.field("validation_ms")?.let { "Validation $it ms" },
+            timing?.field("confirmed_ms")?.let { "Confirmed $it ms" },
+        ).joinToString(" · ").ifBlank { "Pipeline timing not recorded" }
+        val value = if (!enhancedStats) original else original + listOf(
+            next.field("engine_network_name")?.let { "UCI network $it" } ?: "Network not reported",
+            next.field("engine_variant") ?: "Engine variant not reported",
+            metrics?.field("engine_time_ms")?.let { "Engine calculation $it ms" } ?: "Calculation time not reported",
+            if (next.optBoolean("ponder_active")) "Pondering a conditional reply"
+                else "Ponder hits: ${next.optInt("ponder_hits")} · misses: ${next.optInt("ponder_misses")}",
+            measured,
+            next.field("startup_ms")?.let { "Engine startup $it ms" } ?: "Startup timing not recorded",
         )
         val start = if (compact) page * details.size else 0
         for ((index, detail) in details.withIndex()) detail.setLine(value[start + index])

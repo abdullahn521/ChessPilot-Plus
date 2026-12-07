@@ -26,6 +26,9 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
   bool _listening = false;
   bool _commentaryEnabled = true;
   bool _autoVoice = false;
+  bool _conversationEnabled = true;
+  bool _preferredMode = false;
+  bool _localCoachBuild = false;
   String? _spokenMaiaKey;
   bool get _active => _state['turn'] is String;
   bool get _working =>
@@ -56,7 +59,8 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
   Future<void> _preferences([Map<String, bool> next = const {}]) async {
     try {
       final response = await AndroidPlatform.channel.invokeMethod<String>(
-        'humanGmPreferences', jsonEncode(next),
+        'humanGmPreferences',
+        jsonEncode(next),
       );
       if (mounted && response != null) {
         final saved = jsonDecode(response) as Map;
@@ -64,7 +68,11 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
         setState(() {
           _commentaryEnabled = saved['commentary'] == true;
           _autoVoice = saved['voice'] == true;
+          _conversationEnabled = saved['conversation'] != false;
+          _preferredMode = saved['prefer_human_gm'] == true;
+          _localCoachBuild = saved['local_coach_build'] == true;
         });
+        widget.pilot.showHumanGmPreference(_preferredMode);
         if (wasSpeaking && !_autoVoice && _active) _voice('mute');
       }
     } catch (_) {
@@ -103,8 +111,10 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
         }
       });
       if (_autoVoice) {
-        if (response['maia_explanation']
-            case {'status': 'confirmed', 'text': final String text}) {
+        if (response['maia_explanation'] case {
+          'status': 'confirmed',
+          'text': final String text,
+        }) {
           final key = '${response['game']}:${response['revision']}';
           if (_spokenMaiaKey != key) {
             _spokenMaiaKey = key;
@@ -154,11 +164,11 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
     }
   }
 
-  Future<void> _import() async {
+  Future<void> _import({bool gemma = false}) async {
     setState(() => _importing = true);
     try {
       final filename = await AndroidPlatform.channel.invokeMethod<String>(
-        'humanGmImport',
+        gemma ? 'humanGmImportGemma' : 'humanGmImport',
       );
       if (mounted && filename != null) {
         setState(() => _report = 'Verified and imported $filename.');
@@ -215,7 +225,7 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
               onChanged: (value) => setState(() => _disclosed = value ?? false),
             ),
             OutlinedButton(
-              onPressed: _importing ? null : _import,
+              onPressed: _importing ? null : () => _import(),
               child: Text(
                 _importing
                     ? 'Verifying model…'
@@ -323,14 +333,7 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
                   case final String assessmentStatus)
                 Text(assessmentStatus),
               if (_state['assessment'] case final Map assessment) ...[
-                Text(
-                  '${assessment['label']} · ${assessment['source']} · depth ${assessment['depth']}',
-                ),
-                Text('${assessment['description']}'),
-                SelectableText(
-                  'Best line: ${(assessment['best_line'] as List).join(' ')}\n'
-                  'Played line: ${(assessment['played_line'] as List).join(' ')}',
-                ),
+                ReviewAssessmentCard(assessment: assessment),
               ],
             ],
             if (challenge != null)
@@ -413,38 +416,74 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
             ),
             if (_commentaryEnabled)
               if (_state['commentary'] case final String comment) Text(comment),
-            TextField(
-              controller: _question,
-              maxLength: 320,
-              maxLines: 2,
-              decoration: const InputDecoration(labelText: 'Ask Coach'),
-            ),
-            OutlinedButton(
-              onPressed: _calling
-                  ? null
-                  : () => _call('ask', {'question': _question.text}),
-              child: const Text('Ask Coach'),
-            ),
-            Wrap(
-              spacing: 8,
+            if (_conversationEnabled)
+              ExpansionTile(
+                title: const Text('Coach conversation'),
+                subtitle: const Text('Optional questions and follow-ups'),
+                children: [
+                  TextField(
+                    controller: _question,
+                    maxLength: 320,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Ask Coach'),
+                  ),
+                  OutlinedButton(
+                    onPressed: _calling
+                        ? null
+                        : () => _call('ask', {'question': _question.text}),
+                    child: const Text('Ask Coach'),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: _listening ? null : () => _voice('listen'),
+                        child: Text(
+                          _listening ? 'Listening…' : 'Dictate question',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _report == null
+                            ? null
+                            : () => _voice('speak', text: _report),
+                        child: const Text('Read answer aloud'),
+                      ),
+                      TextButton(
+                        onPressed: () => _voice('interrupt'),
+                        child: const Text('Interrupt speech'),
+                      ),
+                      TextButton(
+                        onPressed: () => _voice('mute'),
+                        child: const Text('Mute'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ExpansionTile(
+              title: const Text('Advanced Coach settings'),
               children: [
-                TextButton(
-                  onPressed: _listening ? null : () => _voice('listen'),
-                  child: Text(_listening ? 'Listening…' : 'Dictate question'),
+                if (_localCoachBuild)
+                  TextButton(
+                    onPressed: _importing ? null : () => _import(gemma: true),
+                    child: const Text(
+                      'Import privately obtained Gemma Coach model',
+                    ),
+                  ),
+
+                SwitchListTile(
+                  title: const Text('Enable Coach conversation'),
+                  value: _conversationEnabled,
+                  onChanged: (value) => _preferences({'conversation': value}),
                 ),
-                TextButton(
-                  onPressed: _report == null
-                      ? null
-                      : () => _voice('speak', text: _report),
-                  child: const Text('Read answer aloud'),
-                ),
-                TextButton(
-                  onPressed: () => _voice('interrupt'),
-                  child: const Text('Stop voice'),
-                ),
-                TextButton(
-                  onPressed: () => _voice('mute'),
-                  child: const Text('Mute'),
+                SwitchListTile(
+                  title: const Text('Remember Human GM preference'),
+                  subtitle: const Text(
+                    'Does not resume an earlier game or change Standard Chess.',
+                  ),
+                  value: _preferredMode,
+                  onChanged: (value) =>
+                      _preferences({'prefer_human_gm': value}),
                 ),
               ],
             ),

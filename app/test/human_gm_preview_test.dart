@@ -79,6 +79,8 @@ void main() {
       requests.lastWhere((r) => r['command'] == 'human_gm_start')['disclosed'],
       true,
     );
+    await tester.tap(find.text('Coach conversation'));
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Ask Coach'),
       'Whose turn?',

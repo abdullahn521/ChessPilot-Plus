@@ -36,6 +36,7 @@ struct State {
     settings: Settings,
     engine_preferences: EnginePreferences,
     engine_name: Option<String>,
+    engine_network_name: Option<String>,
     engine_variant: Option<&'static str>,
     engine_executable: Option<String>,
     engine_fallback: Option<String>,
@@ -89,6 +90,7 @@ impl Default for State {
             settings,
             engine_preferences: EnginePreferences::default(),
             engine_name: None,
+            engine_network_name: None,
             engine_variant: None,
             engine_executable: None,
             engine_fallback: None,
@@ -597,7 +599,7 @@ impl Session {
             "calibrated":s.calibration.is_some(), "auto_recognition":s.auto_recognition,
             "capture_identity":capture_identity(),
             "overlay_animations":s.overlay_animations, "overlay_contrast":s.overlay_contrast,
-            "engine_name":s.engine_name, "startup_ms":s.startup_ms, "benchmark":s.benchmark,"timing":s.timing,
+            "engine_name":s.engine_name, "engine_network_name":s.engine_network_name, "startup_ms":s.startup_ms, "benchmark":s.benchmark,"timing":s.timing,
             "engine_variant":s.engine_variant,"engine_executable":s.engine_executable,
             "engine_fallback":s.engine_fallback,
             "recent_moves":if s.capture_ready && s.history_valid { s.history.recent_moves() } else { vec![] },
@@ -679,7 +681,7 @@ impl Session {
         let verified = |s: &State| s.authorized_game && s.capture_ready && s.history_valid
             && s.turn_confirmed && !s.new_game_hint && !s.input_in_flight && s.game.last_fen == fen
             && s.live_coach_anchor == Some((target.0, target.2));
-        let (analysis, idle, completed, orientation, confirmed_move, auto_mode) = {
+        let (analysis, idle, completed, orientation, confirmed_move, auto_mode, selected_side, last_transition) = {
             let s = lock(&self.state);
             if !verified(&s) {
                 *grade = None;
@@ -688,7 +690,7 @@ impl Session {
             (crate::human_gm::live::scoped_analysis(
                 fen, generation, s.search_identity.as_ref(), s.search_phase, s.analysis.as_ref()
             ).cloned(), !s.auto_mode && !s.busy, s.search_phase == Some("completed"),
-              s.orientation.map(Color::fen), s.history.recent_moves().pop(), s.auto_mode)
+              s.orientation.map(Color::fen), s.history.recent_moves().pop(), s.auto_mode, s.game.color_indicator.map(Color::fen), s.history.last_transition(fen).map(|(before,uci)|(before.to_owned(),uci.to_owned())))
         };
         let topic = args["topic"].as_str().unwrap_or("overview");
         let candidate = args["candidate"].as_str();
@@ -697,19 +699,40 @@ impl Session {
             .and_then(|text| text.parse().ok()).map(|mv| crate::human_gm::live::grading::GradeKey {
                 capture:target,generation,fen:fen.into(),candidate:mv,
             });
-        if grade.as_ref().is_some_and(|running| Some(&running.key) != key.as_ref()) { *grade = None; }
+        let feedback = grade.as_ref().and_then(|previous| {
+            let (before, played_uci) = last_transition.as_ref()?;
+            if previous.key.capture != target || previous.key.fen != *before
+                || previous.key.candidate.to_string() != *played_uci { return None; }
+            let report = previous.status();
+            (report["phase"] == "done").then(||report["text"].as_str().map(str::to_owned)).flatten()
+        });
+        if grade.as_ref().is_some_and(|running| Some(&running.key) != key.as_ref())
+            && (feedback.is_none() || args["start_grade"] == true) { *grade = None; }
         if args["start_grade"] == true && grade.is_none() {
-            let key = key.ok_or("Pause Auto and choose a move before grading it")?;
+            let key = key.clone().ok_or("Pause Auto and choose a move before grading it")?;
             let binary = args["stockfish_path"].as_str().ok_or("Stockfish is unavailable")?;
             let directory = args["stockfish_directory"].as_str().ok_or("Stockfish is unavailable")?;
             *grade = Some(crate::human_gm::live::grading::GradeJob::start(key, binary.into(), directory.into())?);
         }
         answer["can_grade"] = json!(idle && topic == "candidate" && candidate.is_some());
-        if let Some(job) = grade.as_ref() { answer["grade"] = job.status(); }
+        if let Some(job) = grade.as_ref().filter(|running| Some(&running.key) == key.as_ref()) {
+            answer["grade"] = job.status();
+        }
+        if let Some(last) = feedback {
+            answer["latest_move_feedback"] = json!(format!("Last confirmed move, graded by Stockfish: {last}"));
+        }
         let best_arrow = crate::human_gm::live::verified_arrow(completed, analysis.as_ref(), &answer).map(str::to_owned);
-        let warning_arrow = crate::human_gm::live::warning_arrow(&answer["grade"]).map(str::to_owned);
+        let forced_warning = if idle {
+            best_arrow.as_deref().and_then(|uci|crate::human_gm::live::automatic_warning(fen,uci))
+        } else { None };
+        let warning_arrow = crate::human_gm::live::warning_arrow(&answer["grade"]).map(str::to_owned)
+            .or_else(|| forced_warning.as_ref().and_then(crate::human_gm::live::warning_arrow).map(str::to_owned));
+        if let Some(warning) = forced_warning { answer["warning"] = warning; }
         answer["guidance"] = json!({"fen":fen, "orientation":orientation,
             "best":best_arrow,"warning":warning_arrow});
+        if selected_side.is_some() && fen.split_ascii_whitespace().nth(1) != selected_side {
+            answer["opponent_threat"] = answer["tactical_options"].clone();
+        }
         answer["confirmed_move"] = confirmed_move.unwrap_or(Value::Null);
         answer["engine_activity"] = if auto_mode {
             if best_arrow.is_some() { json!("Stockfish Auto selected a move on the confirmed board. It is not played until confirmed.") }
@@ -1653,6 +1676,7 @@ impl Session {
                         return Ok(());
                     }
                     state.engine_name = engine.identity.clone();
+                    state.engine_network_name = engine.network_name.clone();
                     state.engine_variant = match used_path.file_name().and_then(|name| name.to_str()) {
                         Some("libstockfish_dotprod.so" | "libstockfish_dev_dotprod.so") => Some("ARM64 dot product"),
                         Some("libstockfish.so" | "libstockfish_dev.so") => match std::env::consts::ARCH {

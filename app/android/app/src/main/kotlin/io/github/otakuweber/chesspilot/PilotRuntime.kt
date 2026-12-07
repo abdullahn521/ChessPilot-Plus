@@ -162,6 +162,7 @@ object PilotRuntime {
             )
             initialization = JSONObject()
                 .put("human_gm_preview", BuildConfig.HUMAN_GM_PREVIEW)
+                .put("human_gm_preferred", CoachGuidancePreferences(context).humanGmSelected)
                 .put("human_gm_directory", HumanGmFiles.directory(context).absolutePath)
                 .put("engine_path", "$native/$engine")
                 .put("fallback_engine_path", if (stableReady) "$native/$stable" else null)

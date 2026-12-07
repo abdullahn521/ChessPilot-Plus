@@ -103,6 +103,102 @@ fn option(position: &LocalPosition, mv: ChessMove) -> Option<Value> {
     Some(json!({"uci":mv.to_string(),"text":plain_move(position,mv)?}))
 }
 
+// Board effects are verifiable facts, not an inference about Stockfish's
+// private objective or a promise about how the opponent will reply.
+fn move_reason(before: &LocalPosition, mv: ChessMove) -> Option<String> {
+    let board = before.board();
+    let piece = board.piece_on(mv.get_source())?;
+    let mut after = before.clone();
+    if !after.play(mv) {
+        return None;
+    }
+    if after.board().status() == BoardStatus::Checkmate {
+        return Some("Delivers checkmate immediately.".into());
+    }
+    if board.checkers().popcnt() > 0 {
+        return Some(
+            if MoveGen::new_legal(board).len() == 1 {
+                "This is the only legal way out of check."
+            } else {
+                "Gets your king out of check."
+            }
+            .into(),
+        );
+    }
+    if let Some(promoted) = mv.get_promotion() {
+        return Some(format!("Promotes your pawn to a {}.", piece_name(promoted)));
+    }
+    if let Some(taken) = board.piece_on(mv.get_dest()) {
+        return Some(format!(
+            "Captures the opponent's {} on {}.",
+            piece_name(taken),
+            mv.get_dest()
+        ));
+    }
+    if piece == Piece::Pawn && mv.get_source().get_file() != mv.get_dest().get_file() {
+        return Some(format!("Captures a pawn en passant on {}.", mv.get_dest()));
+    }
+    if after.board().checkers().popcnt() > 0 {
+        return Some("Gives check, so the opponent must respond to it.".into());
+    }
+    let index = mv.get_dest().to_index();
+    if [27, 28, 35, 36].contains(&index) {
+        return Some(format!(
+            "Puts your {} on a central square.",
+            piece_name(piece)
+        ));
+    }
+    if matches!(piece, Piece::Knight | Piece::Bishop)
+        && mv.get_source().get_rank().to_index()
+            == if board.side_to_move() == chess::Color::White {
+                0
+            } else {
+                7
+            }
+        && mv.get_dest().get_rank() != mv.get_source().get_rank()
+    {
+        return Some(format!(
+            "Develops your {} off the back rank.",
+            piece_name(piece)
+        ));
+    }
+    None
+}
+
+pub(crate) fn automatic_warning(fen: &str, recommendation: &str) -> Option<Value> {
+    let position = LocalPosition::from_fen(fen)?;
+    let best = recommendation.parse::<ChessMove>().ok()?;
+    let mut winning = position.clone();
+    // Narrow automatic rule with a proof on both sides: the recommended
+    // move wins on this turn, and the warned move lets the opponent mate.
+    // General mistakes still require an exact Stockfish comparison.
+    if !winning.play(best) || winning.board().status() != BoardStatus::Checkmate {
+        return None;
+    }
+    for candidate in MoveGen::new_legal(position.board())
+        .filter(|mv| *mv != best)
+        .take(64)
+    {
+        let mut after = position.clone();
+        if !after.play(candidate) {
+            continue;
+        }
+        if let Some(reply) = MoveGen::new_legal(after.board())
+            .find(|&reply| after.board().make_move_new(reply).status() == BoardStatus::Checkmate)
+        {
+            let reason = format!(
+                "Gives up an immediate win and lets the opponent mate in one with {} ({reply}).",
+                plain_move(&after, reply)?
+            );
+            return Some(
+                json!({"phase":"done", "quality":"Blunder","uci":candidate.to_string(),
+                "text":reason,"reason":reason,"source":"Verified mate-in-one proof"}),
+            );
+        }
+    }
+    None
+}
+
 /// Search scores, suggestions and lines must refer to the exact current
 /// confirmed root and generation, not an earlier frame or game.
 pub(crate) fn scoped_analysis<'a>(
@@ -156,6 +252,7 @@ pub(crate) fn response(
             }
         }
         Some(json!({"uci":notation,"text":label,"depth":record.depth,
+           "reason":move_reason(&position,mv),
            "line":plain_line, "note":(topic == "why").then(||candidate_note(&position,mv)).flatten(), "source":"Stockfish"}))
     });
     let summary = || {
@@ -198,6 +295,7 @@ pub(crate) fn response(
     };
     Ok(json!({"message":checked.unwrap_or_else(summary),
          "pick":pick, "legal":if topic == "candidate" {MoveGen::new_legal(position.board()).filter_map(|mv|option(&position,mv)).collect::<Vec<_>>()} else {vec![]},
+         "tactical_options": if topic == "candidate" {None} else {Some(explain(&position,CoachTopic::Threats).text)},
          "context":"Last confirmed board; advice only"}))
 }
 
@@ -225,6 +323,36 @@ pub(crate) fn warning_arrow(grade: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::engine::SearchMetrics;
+
+    #[test]
+    fn automatic_warning_requires_verified_win_and_loss() {
+        let position = "2K5/8/k7/8/1Q1q4/4R3/8/7r w - - 0 1";
+        assert!(automatic_warning(position, "c8b8").is_none());
+        let model = LocalPosition::from_fen(position).expect("valid tactic FEN");
+        let mut winning = model.clone();
+        assert!(
+            winning.play("e3a3".parse().unwrap()),
+            "winning move must be legal"
+        );
+        assert_eq!(winning.board().status(), BoardStatus::Checkmate);
+        let mut losing = model.clone();
+        assert!(
+            losing.play("c8b8".parse().unwrap()),
+            "candidate must be legal"
+        );
+        assert!(
+            losing.play("d4d8".parse().unwrap()),
+            "opponent reply must be legal"
+        );
+        assert_eq!(losing.board().status(), BoardStatus::Checkmate);
+        let warning = automatic_warning(position, "e3a3").unwrap();
+        let move_ = warning_arrow(&warning).unwrap();
+        let model = LocalPosition::from_fen(position).unwrap();
+        assert!(candidate_note(&model, move_.parse().unwrap())
+            .unwrap()
+            .contains("mate in one"));
+        assert!(automatic_warning(crate::recognition::INITIAL, "g1f3").is_none());
+    }
 
     #[test]
     fn arrows_require_exact_completion_and_independent_blunder_grade() {

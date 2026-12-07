@@ -47,6 +47,17 @@ impl History {
         }).collect()
     }
 
+    #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+    pub(crate) fn last_transition(&self, confirmed: &str) -> Option<(&str, &str)> {
+        let game = self.current.as_ref()?;
+        let ply = game.plies.last()?;
+        if ply["fen"].as_str()? != confirmed { return None; }
+        let before = if game.plies.len() > 1 {
+            game.plies[game.plies.len()-2]["fen"].as_str()?
+        } else { game.initial.as_str() };
+        Some((before,ply["uci"].as_str()?))
+    }
+
     pub fn restore(&mut self, data: &Value) {
         self.completed = data
             .as_array()

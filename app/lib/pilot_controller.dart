@@ -11,6 +11,12 @@ class PilotController extends ChangeNotifier {
   PilotController({AndroidPlatform? android})
     : android = android ?? (Platform.isAndroid ? AndroidPlatform() : null);
   bool get hasHumanGmPreview => _resources['human_gm_preview'] == true;
+  bool get prefersHumanGm => _resources['human_gm_preferred'] == true;
+  void showHumanGmPreference(bool selected) {
+    if (_resources['human_gm_preferred'] == selected) return;
+    _resources['human_gm_preferred'] = selected;
+    if (!_disposed) notifyListeners();
+  }
   bool get isAndroid => android != null;
   Map<String, dynamic>? platformState;
   Map<String, dynamic> _resources = {};

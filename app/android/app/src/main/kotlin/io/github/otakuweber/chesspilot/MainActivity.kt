@@ -6,6 +6,8 @@ import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.Manifest
 import android.content.pm.PackageManager
@@ -17,6 +19,46 @@ import org.json.JSONObject
 class MainActivity : FlutterActivity() {
     private var consentPending = false
     private var modelImport: MethodChannel.Result? = null
+    private var coachProvider: EvidenceCoachProvider? = null
+    private val coachMain = Handler(Looper.getMainLooper())
+
+    private fun tryLocalCoach(request: JSONObject, result: MethodChannel.Result): Boolean {
+        if (!BuildConfig.HUMAN_GM_LOCAL_COACH ||
+            !CoachGuidancePreferences(applicationContext).conversation) return false
+        val provider = coachProvider ?: ConfiguredCoachBackend.create(applicationContext)
+            ?.also { coachProvider = it } ?: return false
+        val id = request.getLong("session")
+        val position = EvidenceCoachProvider.Position(request.getLong("game"), request.getLong("revision"))
+        val raw = PilotRuntime.requestFor(id, "human_gm_coach_prepare", request) ?: return false
+        val packet = JSONObject(raw)
+        val facts = packet.getJSONArray("facts")
+        val history = packet.getJSONArray("history")
+        val arguments = JSONObject().put("game", position.game).put("revision", position.revision)
+            .put("id", packet.getLong("id"))
+        var delivered = false
+        fun complete(indexes: String) {
+            if (delivered) return
+            delivered = true
+            runCatching { PilotRuntime.requestFor(id, "human_gm_coach_complete",
+                arguments.put("fact_json", indexes)) }
+                .fold(result::success, { result.error("coach_stale", it.message, null) })
+        }
+        provider.bind(position)
+        val ticket = provider.ask(position, packet.getString("question"),
+            (0 until facts.length()).map { facts.getString(it) },
+            (0 until history.length()).map { i ->
+                val item = history.getJSONObject(i)
+                EvidenceCoachProvider.Turn(item.getString("question"), item.getString("answer"))
+            },
+        ) { answer ->
+            coachMain.post {
+                if (provider.isCurrent(answer.ticket)) complete(answer.factJson())
+            }
+        }
+        if (ticket == null) complete("[]")
+        else coachMain.postDelayed({ complete("[]") }, 1_700)
+        return true
+    }
     private var gmVoice: HumanGmVoice? = null
     private var voiceKey: String? = null
     private var voiceRequest: MethodChannel.Result? = null
@@ -48,7 +90,14 @@ class MainActivity : FlutterActivity() {
     }
     override fun onResume() { super.onResume();PilotRuntime.dashboard(true) }
     override fun onPause() { if (!wantsPermission) clearVoice(); PilotRuntime.dashboard(false);super.onPause() }
-    override fun onDestroy() { clearVoice(); gmVoice?.close(); gmVoice = null; super.onDestroy() }
+    override fun onDestroy() {
+        clearVoice()
+        gmVoice?.close()
+        gmVoice = null
+        coachProvider?.close()
+        coachProvider = null
+        super.onDestroy()
+    }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "chesspilot/android").setMethodCallHandler { call, result ->
@@ -63,15 +112,16 @@ class MainActivity : FlutterActivity() {
                             }
                         },"ChessPilot setup").start()
                     }
-                    "humanGmImport" -> {
-                        check(BuildConfig.HUMAN_GM_PREVIEW && modelImport == null) {
+                    "humanGmImport", "humanGmImportGemma" -> {
+                        val gemma = call.method == "humanGmImportGemma"
+                        check(BuildConfig.HUMAN_GM_PREVIEW && (!gemma || BuildConfig.HUMAN_GM_LOCAL_COACH) && modelImport == null) {
                             "Model import is unavailable or already in progress"
                         }
                         modelImport = result
                         try {
                             @Suppress("DEPRECATION")
                             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 903)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), if (gemma) 905 else 903)
                         } catch (e: Exception) {
                             modelImport = null
                             throw e
@@ -82,9 +132,16 @@ class MainActivity : FlutterActivity() {
                         val args = JSONObject(call.arguments as? String ?: "{}")
                         val prefs = CoachGuidancePreferences(applicationContext)
                         if (args.has("arrows")) prefs.arrows = args.getBoolean("arrows")
+                        if (args.has("best_arrow")) prefs.bestArrow = args.getBoolean("best_arrow")
+                        if (args.has("warning_arrow")) prefs.warningArrow = args.getBoolean("warning_arrow")
+                        if (args.has("conversation")) prefs.conversation = args.getBoolean("conversation")
+                        if (args.has("prefer_human_gm")) prefs.humanGmSelected = args.getBoolean("prefer_human_gm")
                         if (args.has("commentary")) prefs.commentary = args.getBoolean("commentary")
                         if (args.has("voice")) prefs.voice = args.getBoolean("voice")
-                        result.success(JSONObject().put("arrows", prefs.arrows)
+                        result.success(JSONObject().put("local_coach_build", BuildConfig.HUMAN_GM_LOCAL_COACH)
+                            .put("arrows", prefs.arrows)
+                            .put("best_arrow", prefs.bestArrow).put("warning_arrow", prefs.warningArrow)
+                            .put("conversation", prefs.conversation).put("prefer_human_gm", prefs.humanGmSelected)
                             .put("commentary", prefs.commentary).put("voice", prefs.voice).toString())
                     }
                     "humanGmVoice" -> {
@@ -128,8 +185,13 @@ class MainActivity : FlutterActivity() {
                     "sessionRequest" -> {
                         val request = org.json.JSONObject(call.arguments as String)
                         val command = request.getString("command")
-                        if (command in setOf("human_gm_start", "human_gm_confirm", "human_gm_stop")) clearVoice()
-                        result.success(PilotRuntime.requestFor(request.getLong("session"), command, request))
+                        if (command in setOf("human_gm_start", "human_gm_confirm", "human_gm_stop")) {
+                            clearVoice()
+                            coachProvider?.bind(null)
+                        }
+                        if (command != "human_gm_ask" || !tryLocalCoach(request, result)) {
+                            result.success(PilotRuntime.requestFor(request.getLong("session"), command, request))
+                        }
                     }
                     "status" -> {
                         if (PilotRuntime.dashboardVisible) CloudIntelligence.poll()
@@ -294,7 +356,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 903) {
+        if (requestCode == 903 || requestCode == 905) {
             val result = modelImport ?: return
             modelImport = null
             val uri = data?.data
@@ -303,9 +365,15 @@ class MainActivity : FlutterActivity() {
             } else {
                 val context = applicationContext
                 Thread({
-                    val imported = runCatching { HumanGmFiles.import(context, uri) }
+                    val imported = runCatching { HumanGmFiles.import(context, uri, gemma = requestCode == 905) }
                     runOnUiThread {
-                        imported.fold({ result.success(it) }, { result.error("model_import", it.message, null) })
+                        imported.fold({
+                            if (requestCode == 905) {
+                                coachProvider?.close()
+                                coachProvider = null
+                            }
+                            result.success(it)
+                        }, { result.error("model_import", it.message, null) })
                     }
                 }, "Human GM model import").start()
             }

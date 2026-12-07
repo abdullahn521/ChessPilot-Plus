@@ -2,6 +2,7 @@ package io.github.otakuweber.chesspilot
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.ParcelFileDescriptor
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -27,7 +28,16 @@ class CoachGuidanceRenderingTest {
                 board.layout(0, 0, board.measuredWidth, board.measuredHeight)
                 val bitmap = Bitmap.createBitmap(board.width, board.height, Bitmap.Config.ARGB_8888)
                 board.draw(Canvas(bitmap))
-                context.openFileOutput(name, 0).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                // Gradle removes the tested APK after running instrumentation.
+                // Store only synthetic rendering fixtures in emulator shell storage.
+                require(name.matches(Regex("coach-guidance-(white|black)\\.png")))
+                val pipes = instrument.uiAutomation.executeShellCommandRw(
+                    "dd of=/data/local/tmp/plynova-guidance-evidence/$name",
+                )
+                ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use {
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+                ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use { it.readBytes() }
                 return bitmap
             }
             val white = snapshot("coach-guidance-white.png", "w")
@@ -60,24 +70,35 @@ class CoachGuidanceRenderingTest {
     @Test fun presentationPreferencesPersistIndependently() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = CoachGuidancePreferences(context)
-        val orig = listOf(store.arrows, store.commentary, store.voice)
+        val orig = listOf(store.bestArrow, store.warningArrow, store.commentary, store.voice,
+            store.conversation, store.humanGmSelected)
         try {
-            store.arrows = false
+            store.bestArrow = false
+            store.warningArrow = true
             store.commentary = true
             store.voice = true
+            store.conversation = false
+            store.humanGmSelected = true
             val reopened = CoachGuidancePreferences(context)
-            assertFalse(reopened.arrows)
+            assertFalse(reopened.bestArrow)
+            assertTrue(reopened.warningArrow)
             assertTrue(reopened.commentary)
             assertTrue(reopened.voice)
+            assertFalse(reopened.conversation)
+            assertTrue(reopened.humanGmSelected)
             reopened.voice = false
             val unchanged = CoachGuidancePreferences(context)
-            assertFalse(unchanged.arrows)
+            assertFalse(unchanged.bestArrow)
+            assertTrue(unchanged.warningArrow)
             assertTrue(unchanged.commentary)
             assertFalse(unchanged.voice)
         } finally {
-            store.arrows = orig[0]
-            store.commentary = orig[1]
-            store.voice = orig[2]
+            store.bestArrow = orig[0]
+            store.warningArrow = orig[1]
+            store.commentary = orig[2]
+            store.voice = orig[3]
+            store.conversation = orig[4]
+            store.humanGmSelected = orig[5]
         }
     }
 }

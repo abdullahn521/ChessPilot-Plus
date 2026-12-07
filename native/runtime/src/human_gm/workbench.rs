@@ -55,6 +55,8 @@ struct State {
     challenge_attempts: u32,
     review: bool,
     dialogue: super::dialogue::CoachDialogue,
+    local_coach_ticket: Option<(u64, super::dialogue::CoachTicket)>,
+    local_coach_next: u64,
     commentary: Option<String>,
     previous: Option<LocalPosition>,
     assessment: Option<Value>,
@@ -86,6 +88,8 @@ impl Workbench {
             "human_gm_suggest" => self.suggest(args)?,
             "human_gm_confirm" => self.confirm(args)?,
             "human_gm_ask" => return self.ask(args),
+            "human_gm_coach_prepare" => return self.prepare_question(args),
+            "human_gm_coach_complete" => return self.finish_question(args),
             "human_gm_assess" => self.assess(args)?,
             "human_gm_challenge_attempt" => return self.challenge_attempt(args),
             _ => return Err("Unknown Human GM command".into()),
@@ -349,6 +353,7 @@ impl Workbench {
             s.assessment_busy = false;
             let previous = s.position.replace(next.clone());
             s.previous = previous.clone();
+            s.local_coach_ticket = None;
             let current_game = s.game;
             s.commentary = previous
                 .as_ref()
@@ -523,6 +528,55 @@ impl Workbench {
             return Err("Stockfish review worker could not start".into());
         }
         Ok(())
+    }
+
+    fn prepare_question(&self, args: &Value) -> Result<Value, String> {
+        let mut state = lock(&self.state);
+        check_identity(&state, args)?;
+        let question = args["question"].as_str().ok_or("Enter a Coach question")?;
+        let game = state.game;
+        let position = state
+            .position
+            .clone()
+            .ok_or("Start a Human GM session first")?;
+        let ticket = state
+            .dialogue
+            .ask(game, &position, question)
+            .ok_or("Enter a shorter, non-empty question")?;
+        let (query, facts, turns) = state
+            .dialogue
+            .context(ticket)
+            .ok_or("The Coach position changed")?;
+        let mut packet = json!({"question":query, "facts":facts, "history":turns.iter().map(|turn|json!({
+            "question":turn.question,"answer":turn.answer,
+        })).collect::<Vec<_>>()});
+        state.local_coach_next = state.local_coach_next.wrapping_add(1);
+        let id = state.local_coach_next;
+        state.local_coach_ticket = Some((id, ticket));
+        packet["id"] = json!(id);
+        Ok(packet)
+    }
+
+    fn finish_question(&self, args: &Value) -> Result<Value, String> {
+        let mut state = lock(&self.state);
+        check_identity(&state, args)?;
+        let (_, ticket) = state
+            .local_coach_ticket
+            .filter(|(id, _)| args["id"].as_u64() == Some(*id))
+            .ok_or("That Coach request is no longer current")?;
+        state.local_coach_ticket = None;
+        let indexes = args["fact_json"]
+            .as_str()
+            .filter(|s| s.len() <= 80)
+            .unwrap_or("[]");
+        let answer = state
+            .dialogue
+            .complete(ticket, indexes)
+            .ok_or("The Coach position changed")?;
+        Ok(
+            json!({"answer":answer,"source":"confirmed position; verified chess facts",
+            "game":state.game,"revision":state.revision}),
+        )
     }
 
     fn ask(&self, args: &Value) -> Result<Value, String> {
@@ -759,6 +813,60 @@ fn path_arg(args: &Value, field: &str, required: bool) -> Result<PathBuf, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_language_provider_can_only_retell_current_verified_facts() {
+        let w = Workbench::default();
+        let root = w
+            .request(
+                "human_gm_start",
+                &json!({"disclosed":true,"review":true,"side":"white"}),
+            )
+            .unwrap();
+        let game = root["game"].clone();
+        let first = w
+            .request(
+                "human_gm_coach_prepare",
+                &json!({"game":game,"revision":0,"question":"What can I do?"}),
+            )
+            .unwrap();
+        let second = w
+            .request(
+                "human_gm_coach_prepare",
+                &json!({"game":game,"revision":0,"question":"Is my king in check?"}),
+            )
+            .unwrap();
+        assert!(w
+            .request(
+                "human_gm_coach_complete",
+                &json!({"game":game,"revision":0,"id":first["id"],"fact_json":"[0]"})
+            )
+            .is_err());
+        let answer = w
+            .request(
+                "human_gm_coach_complete",
+                &json!({"game":game,"revision":0,"id":second["id"],"fact_json":"<fake score>"}),
+            )
+            .unwrap();
+        assert!(!answer["answer"].as_str().unwrap().contains("fake score"));
+        let pending = w
+            .request(
+                "human_gm_coach_prepare",
+                &json!({"game":game,"revision":0,"question":"What now?"}),
+            )
+            .unwrap();
+        w.request(
+            "human_gm_confirm",
+            &json!({"game":game,"revision":0,"uci":"e2e4"}),
+        )
+        .unwrap();
+        assert!(w
+            .request(
+                "human_gm_coach_complete",
+                &json!({"game":game,"revision":0,"id":pending["id"],"fact_json":"[1]"})
+            )
+            .is_err());
+    }
 
     #[test]
     fn review_replays_legally_rejects_stale_submissions_and_stops() {

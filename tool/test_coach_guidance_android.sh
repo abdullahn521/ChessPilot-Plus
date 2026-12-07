@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p coach-guidance-evidence
+adb shell 'rm -f /data/local/tmp/plynova-guidance-evidence/coach-guidance-white.png /data/local/tmp/plynova-guidance-evidence/coach-guidance-black.png; mkdir -p /data/local/tmp/plynova-guidance-evidence'
 status=0
 (
   cd app/android
@@ -9,12 +10,23 @@ status=0
 ) > coach-guidance-evidence/gradle.txt 2>&1 || status=$?
 cat coach-guidance-evidence/gradle.txt
 for orientation in white black; do
-  if adb exec-out run-as io.github.abdullahn521.chesspilotplus.humangmpreview cat \
-      "files/coach-guidance-$orientation.png" > "coach-guidance-evidence/$orientation.png"; then
-    test -s "coach-guidance-evidence/$orientation.png" || status=1
-  else
-    rm -f "coach-guidance-evidence/$orientation.png"
+  if ! adb pull "/data/local/tmp/plynova-guidance-evidence/coach-guidance-$orientation.png"       "coach-guidance-evidence/$orientation.png"; then
     status=1
   fi
 done
+# ADB may return shell errors as nonempty ASCII output. Verify binary PNG
+# framing and dimensions instead of treating any nonempty file as evidence.
+if ! python3 - <<'PYPNG'
+from pathlib import Path
+import struct
+for orientation in ('white', 'black'):
+    data = Path(f'coach-guidance-evidence/{orientation}.png').read_bytes()
+    assert data.startswith(b'\x89PNG\r\n\x1a\n') and data[12:16] == b'IHDR'
+    width, height = struct.unpack('>II', data[16:24])
+    assert width > 120 and height > 120, (width, height)
+    print(f"{orientation}: verified PNG header, {width}x{height}")
+PYPNG
+then
+  status=1
+fi
 exit "$status"
