@@ -399,6 +399,38 @@ fn observe(
     check(cancelled)?;
     Err(PlayError::Detection(last))
 }
+// Allow a surface refresh that began promptly to finish under contention. This
+// is a wait for new evidence, not permission to dispatch on an older frame.
+fn fresh_before_input(
+    source: &mut impl BoardSource,
+    reference: &Observation,
+    color: Color,
+    cancelled: &AtomicBool,
+) -> Result<Observation, PlayError> {
+    let deadline = Instant::now() + Duration::from_millis(1250);
+    let mut cursor = None;
+    for attempt in 0..2 {
+        check(cancelled)?;
+        let (current, _) = source
+            .observe_fresh(color, &mut cursor, deadline, cancelled)
+            .map_err(PlayError::Detection)?;
+        check(cancelled)?;
+        geometry(reference, &current)?;
+        if placement(&reference.board.fen) != placement(&current.board.fen) {
+            return Err(PlayError::PositionChanged);
+        }
+        if current.captured_at.elapsed() <= Duration::from_millis(500) && Instant::now() < deadline
+        {
+            return Ok(current);
+        }
+        if attempt == 0 && Instant::now() < deadline {
+            log::debug!(target:"timing", "pre_input_frame_aged retrying_with_same_capture_identity");
+        } else {
+            break;
+        }
+    }
+    Err(PlayError::StaleCapture)
+}
 fn dispatch(
     input: &mut impl Automation,
     observation: &Observation,
@@ -976,15 +1008,7 @@ pub fn play_position(
             .map_err(PlayError::Engine)?;
     progress(Progress::Status("Checking board before input..."));
     let current = if input.fast_execution() {
-        source
-            .observe_fresh(
-                color,
-                &mut None,
-                Instant::now() + Duration::from_millis(500),
-                cancelled,
-            )
-            .map_err(PlayError::Detection)?
-            .0
+        fresh_before_input(source, &original, color, cancelled)?
     } else {
         observe(source, input, color, cancelled)?
     };
@@ -1384,6 +1408,44 @@ mod fresh_overlay_tests {
             geometry: before.board.geometry,
             source: before.source,
         }
+    }
+
+    #[test]
+    fn pre_input_retries_expired_evidence_only_on_an_unchanged_position() {
+        let reference = board(crate::recognition::INITIAL);
+        let mut old = reference.clone();
+        old.captured_at -= Duration::from_millis(510);
+        let mut frames = Frames(VecDeque::from([
+            (old.clone(), 20_000_000),
+            (reference.clone(), 40_000_000),
+        ]));
+        let flag = AtomicBool::new(false);
+        let result = fresh_before_input(&mut frames, &reference, Color::White, &flag).unwrap();
+        assert!(frames.0.is_empty());
+        assert_eq!(result.captured_at, reference.captured_at);
+
+        let mut frames = Frames(VecDeque::from([
+            (old.clone(), 20_000_000),
+            (old, 40_000_000),
+        ]));
+        assert!(matches!(
+            fresh_before_input(&mut frames, &reference, Color::White, &flag),
+            Err(PlayError::StaleCapture)
+        ));
+
+        let changed = board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR");
+        let mut frames = Frames(VecDeque::from([
+            (changed, 20_000_000),
+            (reference.clone(), 40_000_000),
+        ]));
+        assert!(matches!(
+            fresh_before_input(&mut frames, &reference, Color::White, &flag),
+            Err(PlayError::PositionChanged)
+        ));
+        assert_eq!(frames.0.len(), 1);
+        flag.store(true, Ordering::Release);
+        assert!(fresh_before_input(&mut frames, &reference, Color::White, &flag).is_err());
+        assert_eq!(frames.0.len(), 1);
     }
 
     #[test]
