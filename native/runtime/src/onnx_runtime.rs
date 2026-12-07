@@ -11,6 +11,7 @@ pub(crate) fn load_session(
     model: &Path,
     runtime: &Path,
     threads: Option<usize>,
+    allow_worker_spinning: bool,
 ) -> Result<Session, String> {
     let runtime = runtime
         .canonicalize()
@@ -45,6 +46,12 @@ pub(crate) fn load_session(
         if let Some(threads) = threads {
             builder = builder
                 .with_intra_threads(threads)
+                .map_err(|error| error.to_string())?;
+        }
+        if !allow_worker_spinning {
+            builder = builder
+                .with_intra_op_spinning(false)
+                .and_then(|builder| builder.with_inter_op_spinning(false))
                 .map_err(|error| error.to_string())?;
         }
         builder

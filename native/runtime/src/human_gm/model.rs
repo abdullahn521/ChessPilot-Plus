@@ -102,7 +102,7 @@ impl MaiaModel {
             tensor::TensorElementType::{Float32, Int64},
             value::ValueType,
         };
-        let session = load_session(model, runtime, Some(threads.clamp(1, 4)))?;
+        let session = load_session(model, runtime, Some(threads.clamp(1, 4)), true)?;
         let dims = |v: &ValueType, ty, trailing: &[i64]| match v {
             ValueType::Tensor {
                 ty: actual,
