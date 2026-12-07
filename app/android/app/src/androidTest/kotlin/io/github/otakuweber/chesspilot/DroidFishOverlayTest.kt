@@ -62,7 +62,7 @@ class DroidFishOverlayTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             await("Capture fixture not foreground") { automation.rootInActiveWindow?.packageName == context.packageName }
             inst.runOnMainSync { activity.requestProjection() }
-            tap(automation, "Start")
+            MediaProjectionConsent.grant(automation, activity)
             await("Screen sharing did not start") { PilotRuntime.captureEpoch != 0L }
             PilotRuntime.command("initialize_capture", resources)
             await("Native board detector not ready") { state().optBoolean("capture_ready") }
