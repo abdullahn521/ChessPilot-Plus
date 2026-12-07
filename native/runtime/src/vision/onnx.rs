@@ -9,6 +9,8 @@ use std::path::Path;
 
 pub struct OnnxPredictor {
     session: Session,
+    exact_pixels: Option<(RgbFrame, Vec<Detection>)>,
+    reuse_exact_pixels: bool,
 }
 impl OnnxPredictor {
     pub fn load(model: &Path, runtime: &Path) -> Result<Self, String> {
@@ -26,12 +28,28 @@ impl OnnxPredictor {
         {
             return Err("Model must use f32 input [1,3,640,640] and output [1,300,6]".into());
         }
-        Ok(Self { session })
+        Ok(Self {
+            session,
+            exact_pixels: None,
+            reuse_exact_pixels: cfg!(target_os = "android"),
+        })
     }
 }
 impl Predictor for OnnxPredictor {
     fn predict(&mut self, frame: &RgbFrame) -> Result<Vec<Detection>, String> {
         let started = std::time::Instant::now();
+        // Memoize only model output for exactly the same masked RGB input and
+        // shape. The caller still acquires and timestamps each distinct frame,
+        // validates its identity, and checks geometry and legality independently.
+        if let Some((_, boxes)) = self.exact_pixels.as_ref().filter(|(previous, _)| {
+            (previous.width(), previous.height()) == (frame.width(), frame.height())
+                && previous.pixels() == frame.pixels()
+        }) {
+            log::debug!(target:"vision", "predict_exact_pixels_hit width={} height={} total_us={}",
+                frame.width(), frame.height(), started.elapsed().as_micros());
+            return Ok(boxes.clone());
+        }
+        self.exact_pixels = None;
         let (data, transform) = preprocess_image(frame)?;
         let tensor = Tensor::from_array(([1usize, 3, 640, 640], data.into_boxed_slice()))
             .map_err(|e| e.to_string())?;
@@ -46,6 +64,10 @@ impl Predictor for OnnxPredictor {
         let decoded = decode_boxes(rows, shape, transform)?;
         log::debug!(target:"vision", "predict width={} height={} preprocessing_ms={} inference_ms={} total_ms={}",
             frame.width(), frame.height(), preprocessed.as_millis(), inference.as_millis(), started.elapsed().as_millis());
+        // Bound the extra retained allocation, including on high-resolution phones.
+        if self.reuse_exact_pixels && frame.pixels().len() <= 16 * 1024 * 1024 {
+            self.exact_pixels = Some((frame.clone(), decoded.clone()));
+        }
         Ok(decoded)
     }
 }
@@ -75,8 +97,33 @@ mod tests {
                     allow_worker_spinning,
                 )
                 .unwrap(),
+                exact_pixels: None,
+                reuse_exact_pixels: true,
             };
-            detector.predict(&frame).unwrap()
+            let initial = detector.predict(&frame).unwrap();
+            let independent =
+                RgbFrame::new(frame.width(), frame.height(), frame.pixels().to_vec()).unwrap();
+            let repeated = detector.predict(&independent).unwrap();
+            let same = |a: &Detection, b: &Detection| {
+                (a.class_id, a.x, a.y, a.width, a.height, a.confidence)
+                    == (b.class_id, b.x, b.y, b.width, b.height, b.confidence)
+            };
+            assert_eq!(initial.len(), repeated.len());
+            assert!(initial.iter().zip(&repeated).all(|(a, b)| same(a, b)));
+            // The cache was not replaced with the independently allocated input.
+            assert_eq!(
+                detector.exact_pixels.as_ref().unwrap().0.pixels().as_ptr(),
+                frame.pixels().as_ptr()
+            );
+            let mut changed = independent;
+            let other = changed.pixels()[0] ^ 1;
+            changed.mask([0, 0, 1, 1], other).unwrap();
+            detector.predict(&changed).unwrap();
+            assert_eq!(
+                detector.exact_pixels.as_ref().unwrap().0.pixels().as_ptr(),
+                changed.pixels().as_ptr()
+            );
+            initial
         };
         let spinning = predict(true);
         let parked = predict(false);
