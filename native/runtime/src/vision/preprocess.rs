@@ -75,12 +75,18 @@ impl RgbFrame {
             horizontal.copy_from_slice(self.pixels());
         } else {
             let coefficients = coefficients(self.width, width);
-            for (source, destination) in self.pixels.chunks_exact(self.width * 3)
+            for (source, destination) in self
+                .pixels
+                .chunks_exact(self.width * 3)
                 .zip(horizontal.chunks_exact_mut(width * 3))
             {
-                for ((start, weights), pixel) in coefficients.iter().zip(destination.chunks_exact_mut(3)) {
+                for ((start, weights), pixel) in
+                    coefficients.iter().zip(destination.chunks_exact_mut(3))
+                {
                     let mut sum = [PRECISION / 2; 3];
-                    for (&weight, sample) in weights.iter().zip(source[*start * 3..].chunks_exact(3)) {
+                    for (&weight, sample) in
+                        weights.iter().zip(source[*start * 3..].chunks_exact(3))
+                    {
                         sum[0] += i64::from(sample[0]) * weight;
                         sum[1] += i64::from(sample[1]) * weight;
                         sum[2] += i64::from(sample[2]) * weight;
@@ -95,17 +101,25 @@ impl RgbFrame {
             return Self::new(width, height, horizontal);
         }
         let mut pixels = vec![0; width * height * 3];
-        for (y, (start, weights)) in coefficients(self.height, height).into_iter().enumerate() {
-            for x in 0..width {
-                for channel in 0..3 {
-                    let sum = weights
-                        .iter()
-                        .enumerate()
-                        .fold(PRECISION / 2, |sum, (i, w)| {
-                            sum + horizontal[((start + i) * width + x) * 3 + channel] as i64 * w
-                        });
-                    pixels[(y * width + x) * 3 + channel] = (sum >> 22).clamp(0, 255) as u8;
+        let row_bytes = width * 3;
+        let mut sums = vec![0; row_bytes];
+        for ((start, weights), destination) in coefficients(self.height, height)
+            .into_iter()
+            .zip(pixels.chunks_exact_mut(row_bytes))
+        {
+            sums.fill(PRECISION / 2);
+            // Apply each coefficient to the entire contiguous input row. This
+            // keeps neighbouring RGB bytes together and the accumulator row hot.
+            for (source, weight) in horizontal[start * row_bytes..]
+                .chunks_exact(row_bytes)
+                .zip(weights)
+            {
+                for (sum, &sample) in sums.iter_mut().zip(source) {
+                    *sum += i64::from(sample) * weight;
                 }
+            }
+            for (value, &sum) in destination.iter_mut().zip(&sums) {
+                *value = (sum >> 22).clamp(0, 255) as u8;
             }
         }
         Self::new(width, height, pixels)
@@ -202,6 +216,36 @@ mod transfer_tests {
     }
 
     #[test]
+    fn cache_local_rgb_vertical_pass_is_byte_identical_to_reference() {
+        for (width, from, to) in [(23, 211, 31), (39, 37, 129), (640, 1, 9), (87, 3, 1)] {
+            let data: Vec<u8> = (0..width * from * 3)
+                .map(|index| ((index * 193) ^ (index / 13)) as u8)
+                .collect();
+            let original = RgbFrame::new(width, from, data).unwrap();
+            let actual = original.resize(width, to).unwrap();
+            for (y, (start, weights)) in coefficients(from, to).iter().enumerate() {
+                for x in 0..width {
+                    for channel in 0..3 {
+                        let sum =
+                            weights
+                                .iter()
+                                .enumerate()
+                                .fold(PRECISION / 2, |sum, (i, weight)| {
+                                    let byte =
+                                        original.pixels()[((start + i) * width + x) * 3 + channel];
+                                    sum + i64::from(byte) * weight
+                                });
+                        assert_eq!(
+                            actual.pixels()[(y * width + x) * 3 + channel],
+                            (sum >> 22).clamp(0, 255) as u8
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cache_local_rgb_horizontal_pass_is_byte_identical_to_reference() {
         for (source_width, destination_width) in [(192usize, 84usize), (37, 117), (1, 19)] {
             let height = 9;
@@ -210,14 +254,26 @@ mod transfer_tests {
                 .collect();
             let original = RgbFrame::new(source_width, height, data).unwrap();
             let resized = original.resize(destination_width, height).unwrap();
-            for (x, (start, weights)) in coefficients(source_width, destination_width).iter().enumerate() {
+            for (x, (start, weights)) in coefficients(source_width, destination_width)
+                .iter()
+                .enumerate()
+            {
                 for y in 0..height {
                     for channel in 0..3 {
-                        let sum = weights.iter().enumerate().fold(PRECISION / 2, |sum, (i, weight)| {
-                            sum + i64::from(original.pixels()[(y * source_width + start + i) * 3 + channel]) * weight
-                        });
-                        assert_eq!(resized.pixels()[(y * destination_width + x) * 3 + channel],
-                            (sum >> 22).clamp(0, 255) as u8);
+                        let sum =
+                            weights
+                                .iter()
+                                .enumerate()
+                                .fold(PRECISION / 2, |sum, (i, weight)| {
+                                    sum + i64::from(
+                                        original.pixels()
+                                            [(y * source_width + start + i) * 3 + channel],
+                                    ) * weight
+                                });
+                        assert_eq!(
+                            resized.pixels()[(y * destination_width + x) * 3 + channel],
+                            (sum >> 22).clamp(0, 255) as u8
+                        );
                     }
                 }
             }
