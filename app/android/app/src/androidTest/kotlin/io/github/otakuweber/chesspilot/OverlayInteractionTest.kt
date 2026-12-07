@@ -36,6 +36,10 @@ class OverlayInteractionTest {
         val large = mutableListOf<View>()
         var floating: PhoneOverlay? = null
         val windows = object : WindowManager by activity.windowManager {
+            // Kotlin delegation does not forward Java interface default methods.
+            override fun getMaximumWindowMetrics(): android.view.WindowMetrics =
+                activity.windowManager.maximumWindowMetrics
+
             override fun addView(view: View, params: ViewGroup.LayoutParams) {
                 activity.windowManager.addView(view, params)
                 large.add(view)
