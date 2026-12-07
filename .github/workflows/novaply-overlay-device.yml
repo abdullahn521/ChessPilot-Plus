@@ -13,10 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Retain the constrained baseline. The four-core profile is a diagnostic
-        # comparison on preview only, not a replacement release gate.
-        cores: ${{ fromJSON(github.ref_name == 'dot/plynova-human-gm' && '[2,4]' || '[2]') }}
+        # Preserve both full-recording profiles. A lighter recording changes
+        # encoder load only, and does not replace either existing gate.
+        include: ${{ fromJSON(github.ref_name == 'dot/plynova-human-gm' && '[{"cores":2,"recording":"standard"},{"cores":4,"recording":"standard"},{"cores":2,"recording":"light"}]' || '[{"cores":2,"recording":"standard"}]') }}
     env:
+      PLYNOVA_EVIDENCE_RECORDING: ${{ matrix.recording }}
       RUSTUP_TOOLCHAIN: 1.92.0
       ORG_GRADLE_PROJECT_plynovaHumanGmPreview: ${{ github.ref_name == 'dot/plynova-human-gm' && 'true' || 'false' }}
     steps:
@@ -67,6 +68,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: novaply-offline-overlay-evidence-${{ matrix.cores }}-cores
+          name: novaply-offline-overlay-evidence-${{ matrix.cores }}-cores-${{ matrix.recording }}
           path: plynova-evidence/
           if-no-files-found: warn

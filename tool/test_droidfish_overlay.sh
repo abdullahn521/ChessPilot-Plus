@@ -5,12 +5,20 @@ adb shell wm dismiss-keyguard
 adb shell mkdir -p /data/local/tmp/plynova-evidence
 adb install -g droidfish-fdroid.apk
 mkdir -p plynova-evidence
+recording="${PLYNOVA_EVIDENCE_RECORDING:-standard}"
+case "$recording" in
+  standard) video_size=720x1600; video_rate=4000000 ;;
+  light)    video_size=360x800; video_rate=1000000 ;;
+  *) echo "Invalid evidence recording preset" >&2; exit 2 ;;
+esac
+printf 'preset=%s\nsize=%s\nbitrate=%s\n' "$recording" "$video_size" "$video_rate" \
+  >plynova-evidence/recording-profile.txt
 # Own screenrecord from adb: UiAutomation tokenizes commands and cannot safely
 # launch a quoted shell pipeline. The test triggers recording just before Reload.
 adb shell rm -f /data/local/tmp/nova-start-recording /data/local/tmp/nova-recorder.pid /data/local/tmp/plynova-evidence/gameplay.mp4
-adb shell 'while [ ! -f /data/local/tmp/nova-start-recording ]; do sleep 0.1; done
-echo $$ >/data/local/tmp/nova-recorder.pid
-exec screenrecord --size 720x1600 --bit-rate 4000000 /data/local/tmp/plynova-evidence/gameplay.mp4' >plynova-evidence/recorder.log 2>&1 &
+adb shell "while [ ! -f /data/local/tmp/nova-start-recording ]; do sleep 0.1; done
+echo \$\$ >/data/local/tmp/nova-recorder.pid
+exec screenrecord --size $video_size --bit-rate $video_rate /data/local/tmp/plynova-evidence/gameplay.mp4" >plynova-evidence/recorder.log 2>&1 &
 recorder_adb=$!
 result=0
 (cd app/android && bash ./gradlew :app:connectedDebugAndroidTest -Ptarget-platform=android-x64 \

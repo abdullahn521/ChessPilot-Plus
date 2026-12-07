@@ -2,7 +2,7 @@ name: Human GM Android preview qualification
 on:
   push:
     branches: ['dot/plynova-human-gm']
-    paths: ['native/**', 'app/**', '.github/workflows/human-gm-android-preview.yml']
+    paths: ['native/**', 'app/**', '.github/workflows/human-gm-android-preview.yml', '.github/workflows/novaply-overlay-device.yml', 'tool/test_droidfish_overlay.sh']
   workflow_dispatch:
 
 permissions:
