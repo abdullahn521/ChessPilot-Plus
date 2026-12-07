@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Switch
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -13,6 +14,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Actual Android drawing with a synthetic position; no capture or touch grants. */
 class CoachGuidanceRenderingTest {
@@ -161,6 +164,53 @@ class CoachGuidanceRenderingTest {
             prefs.commentary = orig[2]
             prefs.voice = orig[3]
             prefs.conversation = orig[4]
+        }
+    }
+
+    @Test fun overlaySwitchIsOffByDefaultAndDropsAnInFlightReplyWhenDisabled() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        lateinit var overlay: OverlayIntelligence
+        lateinit var toggle: Switch
+        val changes = mutableListOf<Boolean>()
+        val state = JSONObject()
+            .put("capture_identity", JSONObject().put("epoch", 1).put("revision", 1))
+            .put("live_coach_scope", 1).put("generation", 1).put("orientation", "w")
+            .put("confirmed_fen", fen)
+        try {
+            instrument.runOnMainSync {
+                overlay = OverlayIntelligence(
+                    instrument.targetContext, false, {}, {},
+                    coachRequest = {
+                        entered.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        completed.countDown()
+                        JSONObject()
+                    },
+                    onCoachEnabledChange = { changes.add(it) },
+                )
+                val toolbar = overlay.view.getChildAt(0) as ViewGroup
+                toggle = (0 until toolbar.childCount).map(toolbar::getChildAt).filterIsInstance<Switch>().single()
+                overlay.update(state)
+                assertFalse(toggle.isChecked)
+            }
+            assertFalse("Off must not issue Coach requests", entered.await(400, TimeUnit.MILLISECONDS))
+            instrument.runOnMainSync { toggle.performClick() }
+            assertTrue("On must start a request", entered.await(5, TimeUnit.SECONDS))
+            instrument.runOnMainSync { toggle.performClick() }
+            release.countDown()
+            assertTrue(completed.await(5, TimeUnit.SECONDS))
+            instrument.runOnMainSync {
+                assertFalse(toggle.isChecked)
+                assertEquals(listOf(true, false), changes)
+                val pane = overlay.view.getChildAt(overlay.view.childCount - 1)
+                assertEquals(View.GONE, pane.visibility)
+            }
+        } finally {
+            release.countDown()
+            instrument.runOnMainSync { runCatching { overlay.closeCoach() } }
         }
     }
 

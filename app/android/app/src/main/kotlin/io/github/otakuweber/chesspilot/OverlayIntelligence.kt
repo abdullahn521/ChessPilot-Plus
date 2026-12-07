@@ -7,6 +7,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.Locale
@@ -16,6 +17,8 @@ internal class OverlayIntelligence(
     private val context: Context, private val compact: Boolean, close: () -> Unit, minimise: () -> Unit,
     coachRequest: ((JSONObject) -> JSONObject?)? = null,
     coachGuidance: Boolean = true,
+    coachInitiallyEnabled: Boolean = false,
+    onCoachEnabledChange: (Boolean) -> Unit = {},
 ) {
     val view = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -24,6 +27,26 @@ internal class OverlayIntelligence(
     private var page = 0
     private val coach = coachRequest?.let { LiveCoachPane(context, it, coachGuidance) }
     private var showingCoach = coach != null
+    private var coachEnabled = coachInitiallyEnabled
+    private val coachSwitch = coach?.let {
+        Switch(context).apply {
+            text = "Live Coach"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            isSingleLine = true
+            minHeight = px(48)
+            isChecked = coachEnabled
+            setOnCheckedChangeListener { _, checked ->
+                coachEnabled = checked
+                onCoachEnabledChange(checked)
+                update(snapshot)
+            }
+        }
+    }
+    private val coachOff = line(11f, 0xFFE4DFF0.toInt()).apply {
+        text = "Coach is off"
+        visibility = android.view.View.GONE
+    }
     private var metricsAdvance: TextView? = null
     private val enhancedStats = coachRequest != null
     private val stats = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -42,6 +65,7 @@ internal class OverlayIntelligence(
         val toolbar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         title.setOnLongClickListener { minimise(); true }
         toolbar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        coachSwitch?.let { toolbar.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         if (coach != null) {
             toolbar.addView(action("◈", "Switch between Coach and engine statistics") {
                 showingCoach = !showingCoach
@@ -60,6 +84,7 @@ internal class OverlayIntelligence(
         for (detail in details) stats.addView(detail)
         if (scrollStats != null) view.addView(scrollStats, LinearLayout.LayoutParams(-1, 0, 1f))
         else view.addView(stats)
+        if (coach != null) view.addView(coachOff)
         coach?.let { view.addView(it.view, LinearLayout.LayoutParams(-1, 0, 1f)) }
     }
 
@@ -86,14 +111,18 @@ internal class OverlayIntelligence(
     fun update(next: JSONObject) {
         snapshot = next
         fun visibility(show: Boolean) = if (show) android.view.View.VISIBLE else android.view.View.GONE
-        coach?.setShowing(showingCoach)
-        coach?.view?.visibility = visibility(showingCoach)
+        val active = showingCoach && coachEnabled
+        coach?.setShowing(active)
+        coach?.view?.visibility = visibility(active)
+        coachSwitch?.visibility = visibility(showingCoach)
+        coachOff.visibility = visibility(showingCoach && !coachEnabled)
+        title.visibility = visibility(!showingCoach)
         title.text = if (showingCoach) "Live Coach" else if (enhancedStats) "Engine Intelligence" else "PlyNova Intelligence"
         identity.visibility = visibility(!showingCoach)
         metricsAdvance?.visibility = visibility(!showingCoach)
         (scrollStats ?: stats).visibility = visibility(!showingCoach)
         if (showingCoach) {
-            coach?.update(next)
+            if (active) coach?.update(next)
             return
         }
         val search = next.optJSONObject("search_identity")

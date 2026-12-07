@@ -465,14 +465,18 @@ internal class LiveCoachPane(
     }
 
     fun setShowing(enabled: Boolean) {
+        if (showing == enabled) return
         showing = enabled
         if (!enabled) {
-            if (inFlight != null || pending != null) version++
+            version++
             pending = null
             reported = null
             clearDiagram()
             completedRequest = null
-            voice?.interrupt()
+            currentPosition = null
+            spoken = null
+            spokenPosition = null
+            voice?.setContext(null)
             if (grading || inFlight?.args?.optBoolean("start_grade") == true) cancelGrade()
             main.removeCallbacks(refresh)
             queued = false

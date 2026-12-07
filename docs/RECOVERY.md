@@ -339,3 +339,12 @@ Tests: combined native preview host suite 196 passed plus 2 focused FFI integrat
 
 - [080a3e3 gameplay qualification](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47839351745): four-core standard recording confirmed both live app moves and both replies. The independent two-core standard test visibly played e4 and received ...e5 but failed first acknowledgement; only one of the post-dispatch candidate pair was within freshness limits after the reply. On the paired host both local recording settings failed before the first dispatch, in the pre-input freshness/deadline check. The lighter recorder is therefore not sufficient as a fix or a release gate substitute. All videos and relevant traces were reviewed. [ARM64 and Coach renderer passed](https://github.com/abdullahn521/ChessPilot-Plus/actions/runs/47839351702); the shared-window PNG does not prove live Coach recommendations and no device was tested.
 - Experiment in the Android recognition model only: reuse the previous deterministic detection output if the full masked RGB model input has identical dimensions and byte-for-byte pixels. Cache at most one image (up to 16 MiB), never approximate matching. Changed pixels or dimensions require fresh inference. Distinct new capture identities, original frame timestamps, geometry, foreground authorization, freshness, legal transitions and the required agreement between frames still apply exactly as before; no cached position or capture receipt is used. Host verification exercises real ONNX detections, a byte-for-byte duplicate and a one-pixel change. Look for `predict_exact_pixels_hit` and original frame ages on both standard Android gates before treating this as a measured improvement.
+
+### Live Coach overlay switch
+The preview starts with Coach off for each floating overlay instance. Open the
+existing chevron, then switch Live Coach on or off in place. The setting survives
+closing and reopening that panel during the current overlay session. Off hides
+guidance, invalidates pending replies and interrupts current speech; the diamond
+still switches to engine statistics. Board eligibility, capture validation and
+gameplay controls are unchanged. Android renderer and physical-device status must
+be verified separately from host compilation.

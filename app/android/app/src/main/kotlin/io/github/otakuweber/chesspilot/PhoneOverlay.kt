@@ -58,6 +58,7 @@ internal class PhoneOverlay(
     private val stopIcon by lazy {service.getDrawable(R.drawable.pn_stop)}
     private var panel: LinearLayout? = null
     private var intelligence: OverlayIntelligence? = null
+    private var coachEnabled = false
     private var strip: TextView? = null
     private var inlinePanel = false
     private var panelParams: WindowManager.LayoutParams? = null
@@ -217,6 +218,8 @@ internal class PhoneOverlay(
                 }
             }) else null,
             coachGuidance = compact != null && boardBounds() != null,
+            coachInitiallyEnabled = coachEnabled,
+            onCoachEnabledChange = { coachEnabled = it },
         )
         val view = presentation.view.apply { background = glass(14) }
         intelligence = presentation
