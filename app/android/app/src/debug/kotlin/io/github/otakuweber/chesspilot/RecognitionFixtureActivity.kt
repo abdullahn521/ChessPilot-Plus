@@ -14,6 +14,10 @@ import android.widget.ImageView
 /** Debug-only static offline board. Screen sharing uses the normal Android consent Activity. */
 class RecognitionFixtureActivity : Activity() {
     private lateinit var diagram: ImageView
+    @Volatile var projectionResultCode: Int? = null
+        private set
+    @Volatile var projectionHasResultIntent = false
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,6 +35,8 @@ class RecognitionFixtureActivity : Activity() {
 
     @Suppress("DEPRECATION")
     fun requestProjection() {
+        projectionHasResultIntent = false
+        projectionResultCode = null
         val manager = getSystemService(MediaProjectionManager::class.java)
         val consent = if (Build.VERSION.SDK_INT >= 34) {
             manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
@@ -43,7 +49,10 @@ class RecognitionFixtureActivity : Activity() {
     @Deprecated("Test fixture is launched by platform instrumentation")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 405 && resultCode == RESULT_OK && data != null) {
+        if (requestCode != 405) return
+        projectionHasResultIntent = data != null
+        projectionResultCode = resultCode
+        if (resultCode == RESULT_OK && data != null) {
             val start = Intent(this, ProjectionService::class.java)
                 .setAction(ProjectionService.START).putExtra("token", data)
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(start) else startService(start)
