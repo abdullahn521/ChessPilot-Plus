@@ -25,6 +25,8 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
   bool _importing = false;
   bool _listening = false;
   bool _commentaryEnabled = true;
+  bool _autoVoice = false;
+  String? _spokenMaiaKey;
   bool get _active => _state['turn'] is String;
   bool get _working =>
       _state['loading'] == true ||
@@ -35,6 +37,7 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
   void initState() {
     super.initState();
     _call('status');
+    _preferences();
   }
 
   @override
@@ -48,6 +51,26 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _preferences([Map<String, bool> next = const {}]) async {
+    try {
+      final response = await AndroidPlatform.channel.invokeMethod<String>(
+        'humanGmPreferences', jsonEncode(next),
+      );
+      if (mounted && response != null) {
+        final saved = jsonDecode(response) as Map;
+        final wasSpeaking = _autoVoice;
+        setState(() {
+          _commentaryEnabled = saved['commentary'] == true;
+          _autoVoice = saved['voice'] == true;
+        });
+        if (wasSpeaking && !_autoVoice && _active) _voice('mute');
+      }
+    } catch (_) {
+      // Stored presentation options are optional; never block the game or
+      // start voice by default when the platform settings service is absent.
+    }
   }
 
   Future<void> _call(
@@ -79,6 +102,16 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
           _report = answer;
         }
       });
+      if (_autoVoice) {
+        if (response['maia_explanation']
+            case {'status': 'confirmed', 'text': final String text}) {
+          final key = '${response['game']}:${response['revision']}';
+          if (_spokenMaiaKey != key) {
+            _spokenMaiaKey = key;
+            _voice('speak', text: text);
+          }
+        }
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _error = e is PlatformException ? e.message : '$e');
@@ -86,9 +119,12 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
     } finally {
       if (mounted) {
         setState(() => _calling = false);
-        if (_working) {
+        if (_working || _state['maia_explanation_pending'] == true) {
           Future<void>.delayed(const Duration(milliseconds: 250), () {
-            if (mounted && _working) _call('status');
+            if (mounted &&
+                (_working || _state['maia_explanation_pending'] == true)) {
+              _call('status');
+            }
           });
         }
       }
@@ -244,6 +280,33 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
             Text(
               'Turn: ${_state['turn']} · $check · ${_state['board_status']}',
             ),
+            if (_state['coach_activity'] case final String activity)
+              Text(activity),
+            ExpansionTile(
+              title: const Text('PlyNova Intelligence'),
+              subtitle: const Text('Why Maia moved, confirmed-position facts'),
+              children: [
+                if (_state['maia_explanation'] case final Map note) ...[
+                  ListTile(
+                    leading: const Icon(Icons.psychology_outlined),
+                    title: const Text('Maia-3 decision'),
+                    subtitle: Text(note['text'] as String? ?? ''),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        _voice('speak', text: note['text'] as String?),
+                    child: const Text('Read Maia’s explanation aloud'),
+                  ),
+                ] else if (_state['maia_explanation_pending'] == true)
+                  const ListTile(
+                    title: Text('Preparing the confirmed move explanation…'),
+                  )
+                else
+                  const ListTile(
+                    title: Text('No confirmed Maia move to explain yet.'),
+                  ),
+              ],
+            ),
             if (_state['terminal'] == true) const Text('Match ended.'),
             if (_state['review'] == true && challenge == null) ...[
               OutlinedButton(
@@ -341,7 +404,12 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
             SwitchListTile(
               title: const Text('Show confirmed move commentary'),
               value: _commentaryEnabled,
-              onChanged: (value) => setState(() => _commentaryEnabled = value),
+              onChanged: (value) => _preferences({'commentary': value}),
+            ),
+            SwitchListTile(
+              title: const Text('Speak confirmed Maia commentary'),
+              value: _autoVoice,
+              onChanged: (value) => _preferences({'voice': value}),
             ),
             if (_commentaryEnabled)
               if (_state['commentary'] case final String comment) Text(comment),

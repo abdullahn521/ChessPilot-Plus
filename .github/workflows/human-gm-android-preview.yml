@@ -62,3 +62,49 @@ jobs:
             echo "Private model must not be bundled"
             exit 1
           fi
+
+  coach-render:
+    if: github.ref == 'refs/heads/dot/plynova-human-gm'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.92.0
+      ORG_GRADLE_PROJECT_plynovaHumanGmPreview: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned toolchains
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --target x86_64-linux-android
+          flutter_version="$(jq -r .flutter app/.fvmrc)"
+          git clone --depth 1 --branch "$flutter_version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Prepare emulator assets
+        shell: pwsh
+        run: ./tool/prepare_android.ps1 -AndroidSdk $env:ANDROID_HOME -Abis x86_64
+      - name: Build x86-64 debug only
+        working-directory: app
+        run: flutter build apk --debug --target-platform android-x64
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify Android drawing with a synthetic position
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          script: bash tool/test_coach_guidance_android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coach-guidance-android-evidence
+          path: coach-guidance-evidence/
+          if-no-files-found: warn

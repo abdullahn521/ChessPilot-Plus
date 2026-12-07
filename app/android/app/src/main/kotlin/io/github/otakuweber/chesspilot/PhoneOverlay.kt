@@ -210,7 +210,8 @@ internal class PhoneOverlay(
                 PilotRuntime.sessionId()?.let { sessionId ->
                     PilotRuntime.commandFor(sessionId, "human_gm_live_coach", query)
                 }
-            }) else null
+            }) else null,
+            coachGuidance = compact != null && boardBounds() != null,
         )
         val view = presentation.view.apply { background = glass(14) }
         intelligence = presentation
@@ -537,6 +538,8 @@ internal class PhoneOverlay(
         val status: String,
         val result: String,
     )
+
+    fun invalidateCoachGuidance() { intelligence?.invalidateCoach() }
 
     fun update(snapshot: JSONObject) {
         if (closed) return

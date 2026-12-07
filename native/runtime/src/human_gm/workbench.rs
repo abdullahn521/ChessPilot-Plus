@@ -4,11 +4,11 @@ use super::{
     assets,
     model::MaiaModel,
     recovery,
-    sparring::{Ratings, Sparring},
+    sparring::{Choice, Ratings, Sparring},
     timeline::{MatchTimeline, Observation},
 };
 use crate::local_bullet::LocalPosition;
-use chess::{ChessMove, Color, MoveGen};
+use chess::{BoardStatus, ChessMove, Color, MoveGen, Piece};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -44,6 +44,9 @@ struct State {
     loading: bool,
     busy: bool,
     suggested: Option<Value>,
+    staged_maia: Option<Choice>,
+    maia_explanation: Option<Value>,
+    maia_explanation_pending: bool,
     last_error: Option<String>,
     prepared: usize,
     hits: u64,
@@ -284,6 +287,7 @@ impl Workbench {
                         } else {
                             state.misses += 1;
                         }
+                        state.staged_maia = Some(choice);
                         state.suggested =
                             Some(json!({"uci":choice.mv.to_string(),"wdl":choice.wdl,
                         "source":"Maia-3", "prepared":choice.prepared,
@@ -330,10 +334,13 @@ impl Workbench {
                 || !sparring.observe(s.game, &next)
             {
                 let game = s.game.wrapping_add(1);
+                s.coach_cancel.store(true, Ordering::Release);
                 *s = State { game, last_error: Some("Confirmed move differed from the staged move. Restart from verified history.".into()), ..State::default() };
                 return Err("Confirmed move differed from the staged move".into());
             }
             s.revision = s.revision.wrapping_add(1);
+            s.maia_explanation = None;
+            s.maia_explanation_pending = false;
             s.prepared = 0;
             s.coach_cancel.store(true, Ordering::Release);
             s.coach_cancel = Arc::new(AtomicBool::new(false));
@@ -350,6 +357,22 @@ impl Workbench {
                 .bind_grounded(current_game, &next, previous.as_ref(), None, None);
             s.suggested = None;
             s.last_error = None;
+            if let Some(choice) = s.staged_maia.take().filter(|choice| {
+                choice.mv == mv
+                    && previous
+                        .as_ref()
+                        .is_some_and(|root| s.side == Some(root.board().side_to_move()))
+            }) {
+                if let Some(root) = previous {
+                    s.maia_explanation_pending = self.explain_acknowledged(
+                        current_game,
+                        s.revision,
+                        root,
+                        next.clone(),
+                        choice,
+                    );
+                }
+            }
             let prepare = s.variant.is_some()
                 && !sparring.terminal()
                 && s.side != Some(next.board().side_to_move());
@@ -391,6 +414,29 @@ impl Workbench {
                 }
             });
         Ok(())
+    }
+
+    // Never run explanatory work under the engine lock or inside a move deadline.
+    fn explain_acknowledged(
+        &self,
+        game: u64,
+        revision: u64,
+        root: LocalPosition,
+        next: LocalPosition,
+        choice: Choice,
+    ) -> bool {
+        let state = self.state.clone();
+        let spawn = std::thread::Builder::new()
+            .name("human-gm-coach".into())
+            .spawn(move || {
+                let explanation = maia_explanation(game, revision, &root, &next, choice);
+                let mut s = lock(&state);
+                if s.game == game && s.revision == revision && s.position.as_ref() == Some(&next) {
+                    s.maia_explanation = explanation;
+                    s.maia_explanation_pending = false;
+                }
+            });
+        spawn.is_ok()
     }
 
     fn assess(&self, args: &Value) -> Result<(), String> {
@@ -484,6 +530,23 @@ impl Workbench {
         check_identity(&state, args)?;
         let question = args["question"].as_str().ok_or("Enter a Coach question")?;
         let game = state.game;
+        let request = question.trim().to_ascii_lowercase();
+        if request.len() <= 512
+            && request.contains("maia")
+            && (request.contains("why")
+                || request.contains("decision")
+                || request.contains("explain"))
+        {
+            let reason = state
+                .maia_explanation
+                .as_ref()
+                .and_then(|note| note["text"].as_str());
+            return Ok(json!({
+                "answer":reason.unwrap_or("There is no confirmed Maia decision to explain on this position. A pending suggestion is not a played move."),
+                "source":if reason.is_some() { "Maia-3 and verified board changes" } else { "confirmed ledger" },
+                "game":game,"revision":state.revision
+            }));
+        }
         let position = state
             .position
             .clone()
@@ -522,7 +585,42 @@ impl Workbench {
         let s = lock(&self.state);
         let p = s.position.as_ref();
         let board = p.map(LocalPosition::board);
+        let mode = if p.is_none() {
+            None
+        } else if s.challenge.is_some() {
+            Some("recovery_challenge")
+        } else if s.review {
+            Some("review")
+        } else {
+            Some("disclosed_sparring")
+        };
+        let activity = match mode {
+            None => None,
+            Some("review") => {
+                Some("Reviewing confirmed moves. Stockfish grades are separate from Maia.")
+            }
+            Some("recovery_challenge") => {
+                Some("Recovery Challenge. Waiting for a legal move attempt.")
+            }
+            _ if s.loading => Some("Loading the Maia model for disclosed sparring."),
+            _ if s.busy => Some("Maia is choosing a legal move from the confirmed position."),
+            _ if s.suggested.is_some() => {
+                Some("Maia chose a move. It is waiting for your confirmation, not played yet.")
+            }
+            _ if s.sparring.as_ref().is_some_and(Sparring::terminal) => {
+                Some("The sparring position is terminal.")
+            }
+            _ if s.last_error.is_some() => {
+                Some("Maia cannot continue from this state. Check the status message.")
+            }
+            _ if board.is_some_and(|b| Some(b.side_to_move()) == s.side) => {
+                Some("It is Maia's side to move. Ask Maia for a move when ready.")
+            }
+            _ => Some("Waiting for the opponent's confirmed move."),
+        };
         json!({"available":true,"disclosure":DISCLOSURE,"game":s.game,"revision":s.revision,
+            "coach_mode":mode,"coach_activity":activity,"auto_dispatch":false,
+            "maia_explanation":s.maia_explanation,"maia_explanation_pending":s.maia_explanation_pending,
             "side":s.side.map(side_name), "turn":board.map(|b|side_name(b.side_to_move())),
             "checks":board.map_or(0,|b|b.checkers().popcnt()),
             "board_status":board.map(|b|format!("{:?}",b.status())),
@@ -537,6 +635,93 @@ impl Workbench {
                 json!({"id":c.id,"title":c.title,"fen":c.fen,"disadvantage":c.disadvantage})).collect::<Vec<_>>(),
             "challenge_disclosure":recovery::DISCLOSURE})
     }
+}
+
+/// Attribute the exact recorded choice, not a later analysis of a lookalike
+/// board or a guessed private intent. WDL describes the pre-move position.
+fn maia_explanation(
+    game: u64,
+    revision: u64,
+    before: &LocalPosition,
+    after: &LocalPosition,
+    choice: Choice,
+) -> Option<Value> {
+    if after.history().last() != Some(&choice.mv) {
+        return None;
+    }
+    let movement = super::coach::commentary(before, after)?;
+    let prior = super::strategy::inspect(before);
+    let current = super::strategy::inspect(after);
+    let (own, opponent, own_after, opponent_after) =
+        if before.board().side_to_move() == Color::White {
+            (prior.white, prior.black, current.white, current.black)
+        } else {
+            (prior.black, prior.white, current.black, current.white)
+        };
+    let mut effects = Vec::new();
+    let home_rank = if before.board().side_to_move() == Color::White {
+        0
+    } else {
+        7
+    };
+    if matches!(
+        before.board().piece_on(choice.mv.get_source()),
+        Some(Piece::Knight | Piece::Bishop)
+    ) && choice.mv.get_source().get_rank().to_index() == home_rank
+        && choice.mv.get_dest().get_rank().to_index() != home_rank
+    {
+        effects.push("It brings a knight or bishop off the back rank.");
+    }
+    if own_after.centre_occupancy > own.centre_occupancy {
+        effects.push("It puts another piece on one of the four centre squares.");
+    }
+    if own_after.passed_pawns > own.passed_pawns {
+        effects.push("The move leaves this side with another passed pawn.");
+    }
+    if own_after.shield_pawns < own.shield_pawns {
+        effects.push("There are fewer pawns immediately shielding this king.");
+    }
+    if own_after.open_rook_files > own.open_rook_files {
+        effects.push("A rook now sits on a file with no pawns.");
+    }
+    let deficit = opponent.material.saturating_sub(own.material);
+    let deficit_after = opponent_after.material.saturating_sub(own_after.material);
+    let recovery = if after.board().status() == BoardStatus::Checkmate && deficit > 0 {
+        Some("This side was behind in material, but the move wins immediately by checkmate.")
+    } else if before.board().checkers().popcnt() > 0 {
+        if MoveGen::new_legal(before.board()).len() == 1 {
+            Some("This was the only legal way out of check.")
+        } else {
+            Some("The move gets this king out of check. That does not prove it saves the game.")
+        }
+    } else if deficit > 0 && deficit_after < deficit {
+        Some("It reduces the material deficit. That is practical recovery, not proof of a draw or win.")
+    } else {
+        recovery::CHALLENGES.iter().find_map(|challenge| {
+            match challenge.evaluate(before, choice.mv) {
+                recovery::Attempt::FeaturedResource { explanation } => Some(explanation),
+                _ => None,
+            }
+        })
+    };
+    let mut text = format!("Maia's confirmed move: {movement}");
+    if let Some(recovery) = recovery {
+        text.push_str(&format!(" {recovery}"));
+    } else if !effects.is_empty() {
+        text.push(' ');
+        text.push_str(&effects.join(" "));
+    }
+    if choice.prepared {
+        text.push_str(" Maia reused a prepared move for this exact position.");
+    }
+    if let Some([win, draw, loss]) = choice.wdl {
+        text.push_str(&format!(" Before the move, Maia estimated {:.0}% win, {:.0}% draw, {:.0}% loss for the moving side. This is not a grade for the move.", win * 100.0, draw * 100.0, loss * 100.0));
+    }
+    Some(json!({
+        "source":"Maia-3","status":"confirmed","uci":choice.mv.to_string(),"game":game,"revision":revision,
+        "text":text,"board_effects":effects,"recovery_opportunity":recovery,"prepared":choice.prepared,
+        "wdl":choice.wdl,"wdl_basis":"pre-move position, moving-side perspective"
+    }))
 }
 
 fn check_identity(s: &State, args: &Value) -> Result<(), String> {
@@ -623,6 +808,106 @@ mod tests {
             .is_err());
         let stopped = w.request("human_gm_stop", &json!({})).unwrap();
         assert!(stopped["turn"].is_null());
+    }
+
+    fn choice(uci: &str, prepared: bool) -> Choice {
+        Choice {
+            mv: uci.parse().unwrap(),
+            in_check: false,
+            prepared,
+            wdl: Some([0.35, 0.25, 0.4]),
+        }
+    }
+
+    #[test]
+    fn maia_explanation_requires_staging_and_exact_acknowledgement() {
+        let w = Workbench::default();
+        let root = w
+            .request(
+                "human_gm_start",
+                &json!({"disclosed":true,"side":"white","review":true}),
+            )
+            .unwrap();
+        let game = &root["game"];
+        let choice = choice("g1f3", true);
+        {
+            let mut state = lock(&w.state);
+            state.review = false;
+            let (ticket, position) = state.timeline.begin().unwrap();
+            let now = Instant::now();
+            assert!(state.timeline.stage(
+                ticket,
+                &position,
+                choice.mv,
+                now + Duration::from_secs(1),
+                now
+            ));
+            state.staged_maia = Some(choice);
+            state.suggested = Some(json!({"uci":"g1f3"}));
+        }
+        assert!(w.status()["maia_explanation"].is_null());
+        assert_eq!(w.status()["auto_dispatch"], false);
+        assert!(w.status()["coach_activity"]
+            .as_str()
+            .unwrap()
+            .contains("not played yet"));
+        w.request(
+            "human_gm_confirm",
+            &json!({"game":game,"revision":0,"uci":"g1f3"}),
+        )
+        .unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        let note = loop {
+            let note = w.status()["maia_explanation"].clone();
+            if !note.is_null() {
+                break note;
+            }
+            assert!(Instant::now() < until, "worker did not publish");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(note["revision"], 1);
+        assert_eq!(note["source"], "Maia-3");
+        assert_eq!(note["prepared"], true);
+        assert_eq!(note["uci"], "g1f3");
+        let text = note["text"].as_str().unwrap();
+        assert!(text.contains("knight off") || text.contains("knight or bishop"));
+        assert!(text.contains("Before the move"));
+        assert!(!text.contains("Stockfish"));
+        let ask = w
+            .request(
+                "human_gm_ask",
+                &json!({"game":game,"revision":1,"question":"Why did Maia move there?"}),
+            )
+            .unwrap();
+        assert_eq!(ask["answer"], text);
+        let enemy = w
+            .request(
+                "human_gm_confirm",
+                &json!({"game":game,"revision":1,"uci":"e7e5"}),
+            )
+            .unwrap();
+        assert!(enemy["maia_explanation"].is_null());
+        let stopped = w.request("human_gm_stop", &json!({})).unwrap();
+        assert!(stopped["coach_activity"].is_null());
+        assert!(stopped["maia_explanation"].is_null());
+    }
+
+    #[test]
+    fn maia_recovery_uses_legal_board_effects_not_model_intent() {
+        let root = recovery::by_id("back-rank-counterplay")
+            .unwrap()
+            .position()
+            .unwrap();
+        let selected = choice("e1e8", false);
+        let mut after = root.clone();
+        assert!(after.play(selected.mv));
+        let note = maia_explanation(7, 1, &root, &after, selected).unwrap();
+        assert!(note["recovery_opportunity"]
+            .as_str()
+            .unwrap()
+            .contains("behind in material"));
+        assert!(note["text"].as_str().unwrap().contains("checkmate"));
+        assert!(maia_explanation(7, 1, &root, &after, choice("e1e2", false)).is_none());
     }
 
     #[test]

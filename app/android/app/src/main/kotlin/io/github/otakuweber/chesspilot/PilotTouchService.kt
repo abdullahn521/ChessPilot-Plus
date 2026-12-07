@@ -161,6 +161,7 @@ class PilotTouchService : AccessibilityService() {
                 PlatformBridge.gestureResult(epoch, id, 1)
                 return
             }
+            overlay?.invalidateCoachGuidance()
             active = true
             val submittedAt = android.os.SystemClock.elapsedRealtimeNanos()
             val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
@@ -186,7 +187,10 @@ class PilotTouchService : AccessibilityService() {
     private fun revokeBoard() {
         val epoch = approvedEpoch
         approvedEpoch = 0L
-        if (epoch != 0L) PlatformBridge.approvedBoard(epoch, false)
+        if (epoch != 0L) {
+            PlatformBridge.approvedBoard(epoch, false)
+            overlay?.invalidateCoachGuidance()
+        }
     }
 
     private fun eligibleCapture(epoch: Long): Boolean =

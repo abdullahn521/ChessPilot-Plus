@@ -10,15 +10,32 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Switch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /** Preview only. Questions are read-only and are bound to a confirmed capture. */
 internal class LiveCoachPane(
     private val context: Context,
     private val request: (JSONObject) -> JSONObject?,
+    private val allowGuidance: Boolean = true,
 ) {
     private val main = Handler(Looper.getMainLooper())
+    private val preferences = CoachGuidancePreferences(context)
+    private val worker = Executors.newSingleThreadExecutor { job ->
+        Thread(job, "PlyNova Coach panel").apply { isDaemon = true }
+    }
+    private data class Query(
+        val id: String, val position: String, val authority: String, val version: Long, val args: JSONObject,
+        val announce: Boolean, val forceSpeak: Boolean,
+    )
+    private var inFlight: Query? = null
+    private var pending: Query? = null
+    private var version = 0L
+    private var reported: JSONObject? = null
+    private var spokenPosition: String? = null
+    private var manualQuestion = false
     private var closed = false
     private var snapshot = JSONObject()
     private var topic = "overview"
@@ -43,6 +60,11 @@ internal class LiveCoachPane(
     private val move = label(true)
     private val status = label(false)
     private val detail = label(false)
+    private val diagram = BoardGuidanceView(context)
+    private val settings = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+    }
     private val questions = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val alternate = action("Next legal move") { advanceCandidate() }
     private val grade = action("Grade this move") { answer(startGrade = true) }
@@ -56,26 +78,31 @@ internal class LiveCoachPane(
         questions.addView(action("Show tactics") { ask("threats") })
         questions.addView(action("Why this move?") { ask("why") })
         questions.addView(action("Check another move") { ask("candidate") })
-        questions.addView(action("Read this aloud") {
-            // Revalidate the approved target and exact root before speaking.
-            completedRequest = null
-            answer()
-            val key = currentPosition ?: return@action
-            val text = spoken ?: return@action
-            val local = voice ?: HumanGmVoice(context).also { voice = it }
-            local.setContext(key)
-            local.setMuted(false)
-            val result = local.speak(key, text)
-            if (result == HumanGmVoice.SpeechResult.UNAVAILABLE) {
-                detail.text = "No local speaking voice is available."
-            }
-        })
+        questions.addView(action("Read this aloud") { answer(forceSpeak = true) })
         questions.addView(action("Stop voice") { voice?.interrupt() })
+        questions.addView(action("Coach settings") {
+            settings.visibility = if (settings.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        })
+        settings.addView(toggle("Board arrows", preferences.arrows) {
+            preferences.arrows = it
+            renderGuidance(reported)
+        })
+        settings.addView(toggle("Automatic commentary", preferences.commentary) {
+            preferences.commentary = it
+            status.visibility = if (it || manualQuestion) View.VISIBLE else View.GONE
+        })
+        settings.addView(toggle("Speak automatic commentary", preferences.voice) {
+            preferences.voice = it
+            if (!it) voice?.interrupt()
+        })
+        diagram.visibility = View.GONE
+        if (allowGuidance) body.addView(diagram, LinearLayout.LayoutParams(-1, -2))
         optional.addView(alternate)
         optional.addView(grade)
         optional.visibility = View.GONE
         body.addView(optional)
         body.addView(questions)
+        body.addView(settings)
     }
 
     private fun label(bold: Boolean) = TextView(context).apply {
@@ -95,9 +122,21 @@ internal class LiveCoachPane(
         setOnClickListener { click() }
     }
 
+    private fun toggle(label: String, selected: Boolean, changed: (Boolean) -> Unit) =
+        Switch(context).apply {
+            text = label
+            setTextColor(0xFFE4DFF0.toInt())
+            isChecked = selected
+            setOnCheckedChangeListener { _, value -> changed(value) }
+        }
+
     private fun ask(topic: String) {
+        version++
+        manualQuestion = true
         this.topic = topic
         grading = false
+        diagram.clear()
+        diagram.visibility = View.GONE
         candidate = null
         candidates = JSONArray()
         answer()
@@ -108,7 +147,11 @@ internal class LiveCoachPane(
         val current = (0 until candidates.length()).firstOrNull {
             candidates.optJSONObject(it)?.optString("uci") == candidate
         } ?: -1
+        version++
+        manualQuestion = true
         grading = false
+        diagram.clear()
+        diagram.visibility = View.GONE
         candidate = candidates.optJSONObject((current + 1) % candidates.length())?.optString("uci")
         answer()
     }
@@ -120,13 +163,31 @@ internal class LiveCoachPane(
             "${state.optLong("live_coach_scope")}:${state.optLong("generation")}:${state.optString("confirmed_fen")}"
     }
 
+    private fun authority(state: JSONObject): String {
+        val search = state.optJSONObject("search_identity")
+        return "${search?.optLong("sequence")}:${search?.optString("phase")}:${state.optBoolean("auto_mode")}"
+    }
+
     fun update(state: JSONObject) {
         if (closed || !showing) return
+        if (authority(snapshot) != authority(state)) {
+            reported = null
+            diagram.clear()
+            diagram.visibility = View.GONE
+        }
         snapshot = state
         val key = requestKey(state)
         if (currentPosition != key) {
             currentPosition = key
-            if (grading) cancelGrade()
+            if (grading || inFlight?.args?.optBoolean("start_grade") == true) cancelGrade()
+            version++
+            pending = null
+            manualQuestion = false
+            topic = "overview"
+            reported = null
+            diagram.clear()
+            diagram.visibility = View.GONE
+            spokenPosition = null
             spoken = null
             voice?.setContext(key)
             candidates = JSONArray()
@@ -139,7 +200,10 @@ internal class LiveCoachPane(
         }
         if (key == null) {
             move.text = "Coach unavailable"
-            status.text = "Open a verified practice board and confirm its position."
+            status.visibility = View.VISIBLE
+            status.text = if (state.optBoolean("auto_mode"))
+                "Auto is waiting for the board to be verified."
+            else "Open a verified practice board and confirm its position."
             questions.visibility = View.GONE
             main.removeCallbacks(refresh)
             queued = false
@@ -152,8 +216,8 @@ internal class LiveCoachPane(
         }
     }
 
-    private fun answer(startGrade: Boolean = false) {
-        if (closed) return
+    private fun answer(startGrade: Boolean = false, forceSpeak: Boolean = false) {
+        if (closed || !showing) return
         val state = snapshot
         val key = requestKey(state) ?: return
         val search = state.optJSONObject("search_identity")
@@ -161,7 +225,7 @@ internal class LiveCoachPane(
         val id = "$key:${search?.optLong("sequence")}:${search?.optString("phase")}:" +
             "${analysis?.optInt("depth")}:${analysis?.optString("best_move")}:" +
             "${state.optBoolean("auto_mode")}:${state.optBoolean("busy")}:$topic:$candidate"
-        if (completedRequest == id && !startGrade && !grading) return
+        if (completedRequest == id && !startGrade && !grading && !forceSpeak) return
         val identity = state.optJSONObject("capture_identity") ?: return
         val args = JSONObject().put("epoch", identity.optLong("epoch"))
             .put("revision", identity.optLong("revision"))
@@ -169,17 +233,49 @@ internal class LiveCoachPane(
             .put("generation", state.optLong("generation"))
             .put("fen", state.optString("confirmed_fen"))
             .put("topic", topic).put("candidate", candidate).put("start_grade", startGrade)
-        val response = runCatching { request(args) }.getOrNull()
-        if (response == null || requestKey(snapshot) != key) {
+        val query = Query(id, key, authority(state), version, args, preferences.voice, forceSpeak)
+        if (inFlight != null) {
+            val queued = pending
+            if (queued == null || !queued.args.optBoolean("start_grade") || startGrade || queued.version != version) {
+                if (inFlight?.id != id || inFlight?.version != version || startGrade || forceSpeak) pending = query
+            }
+            return
+        }
+        fetch(query)
+    }
+
+    private fun fetch(query: Query) {
+        inFlight = query
+        worker.execute {
+            val response = runCatching { request(query.args) }.getOrNull()
+            main.post {
+                inFlight = null
+                if (closed) return@post
+                if (showing && query.version == version && requestKey(snapshot) == query.position && authority(snapshot) == query.authority) {
+                    render(query, response)
+                }
+                val next = pending
+                pending = null
+                if (showing && next != null && next.version == version && requestKey(snapshot) == next.position && authority(snapshot) == next.authority) fetch(next)
+            }
+        }
+    }
+
+    private fun render(query: Query, response: JSONObject?) {
+        if (response == null) {
             move.text = "Waiting for the confirmed board"
             status.text = ""
             detail.text = ""
             optional.visibility = View.GONE
+            reported = null
+            diagram.clear()
+            diagram.visibility = View.GONE
             spoken = null
             voice?.interrupt()
+            grading = false
             return
         }
-        completedRequest = id
+        completedRequest = query.id
         val assessment = response.optJSONObject("grade")
         grading = assessment?.optString("phase") == "pending"
         grade.visibility = if (response.optBoolean("can_grade")) View.VISIBLE else View.GONE
@@ -187,8 +283,15 @@ internal class LiveCoachPane(
         val pick = response.optJSONObject("pick")
         move.text = if (pick == null) "No current Stockfish suggestion" else
             "Stockfish suggests: ${pick.optString("text")} (${pick.optString("uci")})"
-        val explanation = listOfNotNull(response.optString("message"), assessment?.optString("text")).joinToString("\n")
+        val confirmed = response.optJSONObject("confirmed_move")?.optString("san")
+            ?.takeUnless { it.isBlank() || it == "null" }?.let { "Last confirmed move: $it." }
+        val activity = response.optString("engine_activity").takeUnless { it.isBlank() || it == "null" }
+        val explanation = listOfNotNull(confirmed, activity, response.optString("message"), assessment?.optString("text"))
+            .joinToString("\n")
+        status.visibility = if (preferences.commentary || manualQuestion) View.VISIBLE else View.GONE
         status.text = explanation
+        reported = response
+        renderGuidance(response)
         spoken = listOfNotNull(pick?.optString("text")?.let { "Stockfish suggests $it." }, explanation).joinToString(" ")
         val line = pick?.optJSONArray("line")
         val continuation = line?.let { (0 until it.length()).joinToString(", then ") { i -> it.optString(i) } }.orEmpty()
@@ -203,26 +306,103 @@ internal class LiveCoachPane(
         candidates = response.optJSONArray("legal") ?: JSONArray()
         optional.visibility = if (topic == "candidate" && candidates.length() > 0) View.VISIBLE else View.GONE
         alternate.text = if (candidate == null) "Check first legal move" else "Check next legal move"
+        if (query.forceSpeak || (query.announce && preferences.voice
+                    && spokenPosition != query.position && topic == "overview")) {
+            speak(query.position)
+        }
+    }
+
+    private fun renderGuidance(response: JSONObject?) {
+        val data = response?.optJSONObject("guidance")
+        fun field(name: String): String? = data?.optString(name)?.takeUnless { it.isBlank() || it == "null" }
+        val fen = field("fen")
+        val orientation = field("orientation")
+        val best = field("best")
+        val warning = field("warning")
+        if (!allowGuidance || !preferences.arrows || fen == null || orientation == null || (best == null && warning == null)) {
+            diagram.clear()
+            diagram.visibility = View.GONE
+            return
+        }
+        diagram.visibility = if (diagram.render(fen, orientation, best, warning)) View.VISIBLE else View.GONE
+    }
+
+    private fun speak(key: String) {
+        val text = spoken ?: return
+        if (currentPosition != key) return
+        val local = voice ?: HumanGmVoice(context).also { voice = it }
+        local.setContext(key)
+        local.setMuted(false)
+        spokenPosition = key
+        if (local.speak(key, text) == HumanGmVoice.SpeechResult.UNAVAILABLE) {
+            detail.text = "No local speaking voice is available."
+        }
     }
 
     fun setShowing(enabled: Boolean) {
         showing = enabled
         if (!enabled) {
+            if (inFlight != null || pending != null) version++
+            pending = null
+            reported = null
+            diagram.clear()
+            diagram.visibility = View.GONE
+            completedRequest = null
             voice?.interrupt()
-            if (grading) cancelGrade()
+            if (grading || inFlight?.args?.optBoolean("start_grade") == true) cancelGrade()
             main.removeCallbacks(refresh)
             queued = false
         }
     }
 
+    /** Called synchronously before dispatch or when the approved window is revoked.
+     * Only clears local UI state here: speech shutdown and engine cancellation
+     * must not enter the touch dispatch's critical path. */
+    fun invalidateImmediately() {
+        if (closed) return
+        version++
+        snapshot = JSONObject()
+        currentPosition = null
+        topic = "overview"
+        manualQuestion = false
+        pending = null
+        completedRequest = null
+        spoken = null
+        spokenPosition = null
+        reported = null
+        clearDiagram()
+        move.text = "Waiting for a verified position"
+        status.text = ""
+        detail.text = ""
+        optional.visibility = View.GONE
+        questions.visibility = View.GONE
+        main.removeCallbacks(refresh)
+        queued = false
+        val revoked = version
+        main.post { if (!closed && version == revoked) voice?.setContext(null) }
+        if (grading || inFlight?.args?.optBoolean("start_grade") == true) cancelGrade()
+    }
+
+    private fun clearDiagram() {
+        diagram.clear()
+        diagram.visibility = View.GONE
+    }
+
     private fun cancelGrade() {
         grading = false
-        runCatching { request(JSONObject().put("cancel_grade", true)) }
+        if (!worker.isShutdown) worker.execute {
+            runCatching { request(JSONObject().put("cancel_grade", true)) }
+        }
     }
 
     fun close() {
-        if (grading) cancelGrade()
+        if (grading || inFlight?.args?.optBoolean("start_grade") == true) cancelGrade()
         closed = true
+        version++
+        pending = null
+        reported = null
+        diagram.clear()
+        worker.shutdown()
         voice?.close()
         voice = null
         spoken = null

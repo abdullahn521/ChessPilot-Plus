@@ -14,13 +14,14 @@ import kotlin.math.roundToInt
 internal class OverlayIntelligence(
     private val context: Context, private val compact: Boolean, close: () -> Unit, minimise: () -> Unit,
     coachRequest: ((JSONObject) -> JSONObject?)? = null,
+    coachGuidance: Boolean = true,
 ) {
     val view = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(px(8), px(3), px(8), px(2))
     }
     private var page = 0
-    private val coach = coachRequest?.let { LiveCoachPane(context, it) }
+    private val coach = coachRequest?.let { LiveCoachPane(context, it, coachGuidance) }
     private var showingCoach = coach != null
     private var metricsAdvance: TextView? = null
     private var snapshot = JSONObject()
@@ -143,6 +144,8 @@ internal class OverlayIntelligence(
         val start = if (compact) page * details.size else 0
         for ((index, detail) in details.withIndex()) detail.setLine(value[start + index])
     }
+
+    fun invalidateCoach() { coach?.invalidateImmediately() }
 
     fun closeCoach() { coach?.close() }
 

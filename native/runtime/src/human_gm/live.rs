@@ -187,8 +187,9 @@ pub(crate) fn response(
             format!("{turn} is in {check}. Legal ways out: {options}{other}.")
         } else if topic == "overview" && base.check == CheckState::Clear {
             format!(
-                "{} {}",
+                "{} {} {}",
                 base.text,
+                explain(&position, CoachTopic::Threats).text,
                 explain(&position, CoachTopic::Strategy).text
             )
         } else {
@@ -200,10 +201,66 @@ pub(crate) fn response(
          "context":"Last confirmed board; advice only"}))
 }
 
+/// Only show a blue arrow for the completed, legal Stockfish recommendation.
+pub(crate) fn verified_arrow<'a>(
+    completed: bool,
+    analysis: Option<&Analysis>,
+    answer: &'a Value,
+) -> Option<&'a str> {
+    let best = analysis?.best_move.as_deref()?;
+    let verified = answer["pick"]["uci"].as_str()?;
+    (completed && best == verified).then_some(verified)
+}
+
+/// The orange arrow is only for an actual objective blunder grade. A move
+/// that is merely unattractive or has uncertain evidence gets no warning.
+pub(crate) fn warning_arrow(grade: &Value) -> Option<&str> {
+    if grade["phase"] != "done" || grade["quality"] != "Blunder" {
+        return None;
+    }
+    grade["uci"].as_str()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::SearchMetrics;
+
+    #[test]
+    fn arrows_require_exact_completion_and_independent_blunder_grade() {
+        let analysis = Analysis {
+            best_move: Some("g1f3".into()),
+            updated_fen: None,
+            score: None,
+            depth: 15,
+            stopped: false,
+            ponder_move: None,
+            metrics: SearchMetrics::default(),
+        };
+        let grounded = response(
+            crate::recognition::INITIAL,
+            Some(&analysis),
+            None,
+            "overview",
+        )
+        .unwrap();
+        assert_eq!(
+            verified_arrow(true, Some(&analysis), &grounded),
+            Some("g1f3")
+        );
+        assert!(verified_arrow(false, Some(&analysis), &grounded).is_none());
+        assert!(verified_arrow(true, Some(&analysis), &json!({"pick":{"uci":"e2e4"}})).is_none());
+        assert!(
+            warning_arrow(&json!({"phase":"done","quality":"Inaccuracy","uci":"a2a4"})).is_none()
+        );
+        assert!(
+            warning_arrow(&json!({"phase":"pending","quality":"Blunder","uci":"a2a4"})).is_none()
+        );
+        assert_eq!(
+            warning_arrow(&json!({"phase":"done","quality":"Blunder","uci":"a2a4"})),
+            Some("a2a4")
+        );
+    }
 
     #[test]
     fn prospective_mate_warning_uses_a_legal_reply_not_a_guessed_score() {
@@ -333,7 +390,8 @@ pub(crate) mod grading {
                 if cancel.load(Ordering::Acquire) { return; }
                 if let Ok(mut output) = result.lock() {
                     *output = Some(match grade {
-                        Ok((depth,note)) => json!({"text":format!("{:?}: {}",note.quality,note.text),"depth":depth,"phase":"done"}),
+                        Ok((depth,note)) => json!({"text":format!("{:?}: {}",note.quality,note.text),"depth":depth,
+                            "phase":"done","quality":format!("{:?}",note.quality),"uci":key.candidate.to_string()}),
                         Err(_) => json!({"text":"Stockfish did not produce enough exact evidence to grade this move.","phase":"unavailable"}),
                     });
                 }

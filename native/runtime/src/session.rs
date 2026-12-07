@@ -679,7 +679,7 @@ impl Session {
         let verified = |s: &State| s.authorized_game && s.capture_ready && s.history_valid
             && s.turn_confirmed && !s.new_game_hint && !s.input_in_flight && s.game.last_fen == fen
             && s.live_coach_anchor == Some((target.0, target.2));
-        let (analysis, idle) = {
+        let (analysis, idle, completed, orientation, confirmed_move, auto_mode) = {
             let s = lock(&self.state);
             if !verified(&s) {
                 *grade = None;
@@ -687,7 +687,8 @@ impl Session {
             }
             (crate::human_gm::live::scoped_analysis(
                 fen, generation, s.search_identity.as_ref(), s.search_phase, s.analysis.as_ref()
-            ).cloned(), !s.auto_mode && !s.busy)
+            ).cloned(), !s.auto_mode && !s.busy, s.search_phase == Some("completed"),
+              s.orientation.map(Color::fen), s.history.recent_moves().pop(), s.auto_mode)
         };
         let topic = args["topic"].as_str().unwrap_or("overview");
         let candidate = args["candidate"].as_str();
@@ -705,6 +706,16 @@ impl Session {
         }
         answer["can_grade"] = json!(idle && topic == "candidate" && candidate.is_some());
         if let Some(job) = grade.as_ref() { answer["grade"] = job.status(); }
+        let best_arrow = crate::human_gm::live::verified_arrow(completed, analysis.as_ref(), &answer).map(str::to_owned);
+        let warning_arrow = crate::human_gm::live::warning_arrow(&answer["grade"]).map(str::to_owned);
+        answer["guidance"] = json!({"fen":fen, "orientation":orientation,
+            "best":best_arrow,"warning":warning_arrow});
+        answer["confirmed_move"] = confirmed_move.unwrap_or(Value::Null);
+        answer["engine_activity"] = if auto_mode {
+            if best_arrow.is_some() { json!("Stockfish Auto selected a move on the confirmed board. It is not played until confirmed.") }
+            else if analysis.is_some() { json!("Stockfish Auto is comparing legal moves.") }
+            else { json!("Stockfish Auto is waiting for the next verified position.") }
+        } else { Value::Null };
         if crate::android::bridge().live_coach_capture() != Some(target)
             || self.generation.load(Ordering::Acquire) != generation || !verified(&lock(&self.state)) {
             *grade = None;

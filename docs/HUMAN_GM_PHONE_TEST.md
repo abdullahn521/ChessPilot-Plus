@@ -29,3 +29,11 @@ The match ledger is a separate preview, not production overlay automation. Do no
 ### Live Coach arrow
 
 In the same verified practice target, open the existing arrow. The preview should show **Live Coach** and a plain-English description of the last confirmed position. When a current Stockfish search exists, the suggested move must be explicitly labelled and must not appear in confirmed moves until it was actually played. Scroll to **Show tactics**, **Why this move?**, **Check another move**, and **Read this aloud**. Switch to the existing engine statistics using the diamond button. On board changes, input in flight, closing the panel, leaving the verified target or stopping capture, old suggestions and speech must clear. No feature should auto-submit a test move. With Auto paused, use **Check another move → Check first legal move → Grade this move**. Verify that an exact grade or a clear “not enough evidence” message appears. Close the panel or change position during grading; the old grade must not appear.
+
+### Blue and orange board guidance
+
+Open the existing arrow on a verified practice target and leave enough space beside the board for the Coach. The board diagram in the panel is a readable copy of the most recent confirmed position. Let a search finish to see the solid blue recommendation. Pause Auto before asking Stockfish for a prospective grade. A dashed orange arrow may appear only for a verified blunder. The live game board itself remains unobstructed. Switch orientation; the diagram and arrows should flip together. Change the position, hide the pane, or switch apps: arrows and old commentary must clear.
+
+In **Coach settings**, check arrows, automatic text commentary and automatic voice separately. Confirm one switch does not change the others, then restart and verify that choices remain. Voice is muted by default and requires a local Android speech voice. Confirmed Maia moves have a separate Maia explanation in the Human GM ledger's Intelligence section. Do not treat Maia's pre-move win/draw/loss estimate as a Stockfish move grade.
+
+The CI Canvas evidence exercises the actual Android view with a known synthetic position in both orientations without invoking MediaProjection. Treat successful PNGs as renderer verification only; the live Android capture and Galaxy experience need separate tests.

@@ -77,6 +77,16 @@ class MainActivity : FlutterActivity() {
                             throw e
                         }
                     }
+                    "humanGmPreferences" -> {
+                        check(BuildConfig.HUMAN_GM_PREVIEW) { "Live Coach is unavailable" }
+                        val args = JSONObject(call.arguments as? String ?: "{}")
+                        val prefs = CoachGuidancePreferences(applicationContext)
+                        if (args.has("arrows")) prefs.arrows = args.getBoolean("arrows")
+                        if (args.has("commentary")) prefs.commentary = args.getBoolean("commentary")
+                        if (args.has("voice")) prefs.voice = args.getBoolean("voice")
+                        result.success(JSONObject().put("arrows", prefs.arrows)
+                            .put("commentary", prefs.commentary).put("voice", prefs.voice).toString())
+                    }
                     "humanGmVoice" -> {
                         check(BuildConfig.HUMAN_GM_PREVIEW) { "Human GM voice is unavailable" }
                         val args = JSONObject(call.arguments as String)
