@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p coach-guidance-evidence
-adb shell 'rm -f /data/local/tmp/plynova-guidance-evidence/coach-guidance-white.png /data/local/tmp/plynova-guidance-evidence/coach-guidance-black.png; mkdir -p /data/local/tmp/plynova-guidance-evidence'
+adb shell 'mkdir -p /data/local/tmp/plynova-guidance-evidence && rm -f /data/local/tmp/plynova-guidance-evidence/coach-guidance-white.png /data/local/tmp/plynova-guidance-evidence/coach-guidance-black.png /data/local/tmp/plynova-guidance-evidence/coach-guidance-pane.png'
 status=0
 (
   cd app/android
@@ -9,7 +9,7 @@ status=0
       -Pandroid.testInstrumentationRunnerArguments.class=io.github.otakuweber.chesspilot.CoachGuidanceRenderingTest
 ) > coach-guidance-evidence/gradle.txt 2>&1 || status=$?
 cat coach-guidance-evidence/gradle.txt
-for orientation in white black; do
+for orientation in white black pane; do
   if ! adb pull "/data/local/tmp/plynova-guidance-evidence/coach-guidance-$orientation.png"       "coach-guidance-evidence/$orientation.png"; then
     status=1
   fi
@@ -19,7 +19,7 @@ done
 if ! python3 - <<'PYPNG'
 from pathlib import Path
 import struct
-for orientation in ('white', 'black'):
+for orientation in ('white', 'black', 'pane'):
     data = Path(f'coach-guidance-evidence/{orientation}.png').read_bytes()
     assert data.startswith(b'\x89PNG\r\n\x1a\n') and data[12:16] == b'IHDR'
     width, height = struct.unpack('>II', data[16:24])

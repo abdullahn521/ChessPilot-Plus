@@ -34,7 +34,8 @@ internal class LiveCoachPane(
     private var inFlight: Query? = null
     private var pending: Query? = null
     private var version = 0L
-    private var reported: JSONObject? = null
+    private data class Guidance(val fen: String, val orientation: String, val best: String?, val warning: String?)
+    private var reported: Guidance? = null
     private var spokenPosition: String? = null
     private var manualQuestion = false
     private var closed = false
@@ -365,7 +366,10 @@ internal class LiveCoachPane(
         grade.isEnabled = !grading
         val pick = response.optJSONObject("pick")
         val guidance = response.optJSONObject("guidance")
-        val fen = guidance?.value("fen")?.takeIf { it == query.args.value("fen") }
+        val orientation = snapshot.value("orientation")
+        val fen = verifiedLiveCoachGuidanceFen(
+            query.args.value("fen"), orientation, guidance?.value("fen"), guidance?.value("orientation"),
+        )
         val warningData = listOfNotNull(assessment, response.optJSONObject("warning")).firstOrNull {
             it.value("phase") == "done" && it.value("quality") == "Blunder" &&
                 it.value("uci") == guidance?.value("warning")
@@ -394,8 +398,12 @@ internal class LiveCoachPane(
         ).distinct().joinToString("\n")
         status.visibility = if (preferences.commentary || manualQuestion) View.VISIBLE else View.GONE
         status.text = explanation
-        reported = response
-        renderGuidance(response)
+        reported = if (fen != null && orientation != null) Guidance(
+            fen, orientation,
+            guidance?.value("best")?.takeIf { bestMove != null },
+            guidance?.value("warning")?.takeIf { warningMove != null },
+        ) else null
+        renderGuidance(reported)
         spoken = listOfNotNull(bestMove?.let { "Stockfish recommends ${it.piece} from ${it.from} to ${it.to}." }, warningMove?.let { "Avoid moving ${it.piece} from ${it.from} to ${it.to}." }, explanation).joinToString(" ")
         val line = pick?.optJSONArray("line")
         val continuation = line?.let { (0 until it.length()).joinToString(", then ") { i -> it.optString(i) } }.orEmpty()
@@ -419,19 +427,15 @@ internal class LiveCoachPane(
     private fun JSONObject.value(name: String): String? = optString(name)
         .takeUnless { it.isBlank() || it == "null" }
 
-    private fun renderGuidance(response: JSONObject?) {
-        val data = response?.optJSONObject("guidance")
-        fun field(name: String): String? = data?.optString(name)?.takeUnless { it.isBlank() || it == "null" }
-        val fen = field("fen")
-        val orientation = field("orientation")
-        val best = field("best").takeIf { preferences.bestArrow }
-        val warning = field("warning").takeIf { preferences.warningArrow }
-        if (!allowGuidance || fen == null || orientation == null || (best == null && warning == null)) {
+    private fun renderGuidance(data: Guidance?) {
+        val best = data?.best.takeIf { preferences.bestArrow }
+        val warning = data?.warning.takeIf { preferences.warningArrow }
+        if (!allowGuidance || data == null || (best == null && warning == null)) {
             diagram.clear()
             diagram.visibility = View.GONE
             return
         }
-        diagram.visibility = if (diagram.render(fen, orientation, best, warning)) View.VISIBLE else View.GONE
+        diagram.visibility = if (diagram.render(data.fen, data.orientation, best, warning)) View.VISIBLE else View.GONE
     }
 
     private fun speak(key: String) {

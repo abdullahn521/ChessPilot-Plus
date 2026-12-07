@@ -28,4 +28,14 @@ class LiveCoachCardMoveTest {
         }
         assertNull(verifiedLiveCoachCardMove("8/8/8 w", "g1f3", "g1f3"))
     }
+
+    @Test fun guidanceRequiresTheSamePositionAndConfirmedOrientation() {
+        val fen = "$placement w KQkq - 0 1"
+        assertEquals(fen, verifiedLiveCoachGuidanceFen(fen, "w", fen, "w"))
+        assertEquals(fen, verifiedLiveCoachGuidanceFen(fen, "b", fen, "b"))
+        assertNull(verifiedLiveCoachGuidanceFen(fen, "w", fen, "b"))
+        assertNull(verifiedLiveCoachGuidanceFen(fen, "unknown", fen, "unknown"))
+        assertNull(verifiedLiveCoachGuidanceFen(fen, "w", "$placement b KQkq - 0 1", "w"))
+        assertNull(verifiedLiveCoachGuidanceFen(fen, "w", fen, null))
+    }
 }

@@ -2,6 +2,17 @@ package io.github.otakuweber.chesspilot
 
 internal data class LiveCoachCardMove(val piece: String, val icon: String, val from: String, val to: String)
 
+/** Cards and arrows must use the same confirmed position, orientation and move evidence. */
+internal fun verifiedLiveCoachGuidanceFen(
+    currentFen: String?,
+    currentOrientation: String?,
+    guidanceFen: String?,
+    guidanceOrientation: String?,
+): String? = guidanceFen?.takeIf {
+    it == currentFen && (currentOrientation == "w" || currentOrientation == "b") &&
+        currentOrientation == guidanceOrientation
+}
+
 /** The renderer describes exactly the move verified by the guidance authority. */
 internal fun verifiedLiveCoachCardMove(
     fen: String?,
