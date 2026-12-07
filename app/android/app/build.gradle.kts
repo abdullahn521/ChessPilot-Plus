@@ -19,6 +19,7 @@ val selectedTargets = providers.gradleProperty("target-platform")
     .orElse(nativePlatforms.keys.joinToString(",")).get().split(",").map { platform ->
         checkNotNull(nativePlatforms[platform]) { "Unsupported Android target: $platform" }
     }
+val humanGmPreview = providers.gradleProperty("plynovaHumanGmPreview").orNull == "true"
 val splitPerAbi = providers.gradleProperty("split-per-abi").orNull.toBoolean()
 val sourceCommit = providers.gradleProperty("plynovaSourceCommit").orElse(
     providers.exec {
@@ -55,7 +56,8 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
-        applicationId = "io.github.abdullahn521.chesspilotplus"
+        buildConfigField("boolean", "HUMAN_GM_PREVIEW", humanGmPreview.toString())
+        applicationId = "io.github.abdullahn521.chesspilotplus" + if (humanGmPreview) ".humangmpreview" else ""
         minSdk = flutter.minSdkVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = flutter.targetSdkVersion
@@ -100,7 +102,9 @@ val rustBuilds = selectedTargets.map { target ->
         workingDir(nativeRoot)
         val toolchain = providers.gradleProperty("rustToolchain").orNull
         commandLine(listOf("cargo") + listOfNotNull(toolchain?.let { "+$it" }) +
-            listOf("build", "-p", "chesspilot-runtime", "--locked", "--target", target.rustTarget, "--release"))
+            listOf("build", "-p", "chesspilot-runtime", "--locked", "--target", target.rustTarget, "--release") +
+            if (humanGmPreview) listOf("--features", "human-gm-preview") else emptyList())
+        inputs.property("humanGmPreview", humanGmPreview)
         val windows = System.getProperty("os.name").startsWith("Windows")
         val host = if (windows) "windows-x86_64" else if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
         val ndk = file("${android.sdkDirectory}/ndk/${android.ndkVersion}")

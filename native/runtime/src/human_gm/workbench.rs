@@ -1,0 +1,541 @@
+//! Opt-in disclosed sparring preview. Moves are suggestions, never input
+//! events. A separate match ledger only advances when a move is confirmed.
+use super::{
+    assets,
+    model::MaiaModel,
+    recovery,
+    sparring::{Ratings, Sparring},
+    timeline::{MatchTimeline, Observation},
+};
+use crate::local_bullet::LocalPosition;
+use chess::{ChessMove, Color, MoveGen};
+use serde_json::{json, Value};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+const DISCLOSURE: &str =
+    "Human GM is a disclosed Maia-3 engine. Use it only in supported practice or review.";
+const RATINGS: Ratings = Ratings {
+    own: 2200,
+    opponent: 2200,
+};
+
+#[derive(Default)]
+pub(crate) struct Workbench {
+    state: Arc<Mutex<State>>,
+    engine: Arc<Mutex<Option<(assets::Variant, MaiaModel)>>>,
+}
+
+#[derive(Default)]
+struct State {
+    game: u64,
+    revision: u64,
+    position: Option<LocalPosition>,
+    sparring: Option<Sparring>,
+    timeline: MatchTimeline,
+    side: Option<Color>,
+    variant: Option<assets::Variant>,
+    loading: bool,
+    busy: bool,
+    suggested: Option<Value>,
+    last_error: Option<String>,
+    prepared: usize,
+    hits: u64,
+    misses: u64,
+    challenge: Option<&'static recovery::Challenge>,
+    challenge_attempts: u32,
+    review: bool,
+    dialogue: super::dialogue::CoachDialogue,
+    commentary: Option<String>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Workbench {
+    pub(crate) fn stop(&self) {
+        let mut state = lock(&self.state);
+        let game = state.game.wrapping_add(1);
+        *state = State {
+            game,
+            ..State::default()
+        };
+    }
+
+    pub(crate) fn request(&self, command: &str, args: &Value) -> Result<Value, String> {
+        match command {
+            "human_gm_status" => {}
+            "human_gm_stop" => self.stop(),
+            "human_gm_start" => self.start(args)?,
+            "human_gm_suggest" => self.suggest(args)?,
+            "human_gm_confirm" => self.confirm(args)?,
+            "human_gm_ask" => return self.ask(args),
+            "human_gm_challenge_attempt" => return self.challenge_attempt(args),
+            _ => return Err("Unknown Human GM command".into()),
+        }
+        Ok(self.status())
+    }
+
+    fn start(&self, args: &Value) -> Result<(), String> {
+        if args["disclosed"] != true {
+            return Err("Confirm disclosure before opening Human GM".into());
+        }
+        let challenge = args["challenge"]
+            .as_str()
+            .map(|id| recovery::by_id(id).ok_or("Unknown Recovery Challenge"))
+            .transpose()?;
+        let review = args["review"].as_bool().unwrap_or(false);
+        let side = match args["side"].as_str() {
+            Some("white") => Color::White,
+            Some("black") => Color::Black,
+            _ => return Err("Choose the engine side".into()),
+        };
+        let mut position = if let Some(c) = challenge {
+            c.position()?
+        } else {
+            let fen = args["fen"].as_str().unwrap_or(crate::recognition::INITIAL);
+            if fen.len() > 160 {
+                return Err("Invalid FEN length".into());
+            }
+            LocalPosition::from_fen(fen).ok_or("Invalid starting FEN")?
+        };
+        if !args["history"].is_null() {
+            let history = args["history"]
+                .as_array()
+                .ok_or("History must contain UCI moves")?;
+            if challenge.is_some() || history.len() > 1024 {
+                return Err("Invalid starting history".into());
+            }
+            for m in history {
+                if !position.play(parse_move(m)?) {
+                    return Err("Starting history contains an illegal move".into());
+                }
+            }
+        }
+        let load = challenge.is_none() && !review;
+        let directory = path_arg(args, "model_directory", load)?;
+        let runtime = path_arg(args, "runtime_path", load)?;
+        let mut state = lock(&self.state);
+        if state.loading || state.busy {
+            return Err("Stop the current engine job before starting another".into());
+        }
+        let game = state.game.wrapping_add(1);
+        let mut dialogue = super::dialogue::CoachDialogue::default();
+        dialogue.bind_grounded(game, &position, None, None, challenge);
+        let mut timeline = MatchTimeline::default();
+        timeline.start(position.clone(), side);
+        *state = State {
+            game,
+            timeline,
+            dialogue,
+            side: Some(side),
+            position: Some(position.clone()),
+            challenge,
+            review,
+            sparring: Some(Sparring::start(game, position, side, RATINGS)),
+            loading: load,
+            ..State::default()
+        };
+        drop(state);
+        if !load {
+            return Ok(());
+        }
+        let state = self.state.clone();
+        let worker = self.engine.clone();
+        let launch = std::thread::Builder::new()
+            .name("human-gm-load".into())
+            .spawn(move || {
+                // Lock order: never hold state across model I/O or inference.
+                let Ok(mut engine) = worker.try_lock() else {
+                    let mut s = lock(&state);
+                    if s.game == game {
+                        s.loading = false;
+                        s.last_error = Some(
+                            "The prior model operation is still finishing. Stop and retry shortly."
+                                .into(),
+                        );
+                    }
+                    return;
+                };
+                if lock(&state).game != game {
+                    return;
+                }
+                let result = assets::locate(&directory).and_then(|asset| {
+                    if engine
+                        .as_ref()
+                        .is_some_and(|(variant, _)| *variant == asset.variant)
+                    {
+                        return Ok((asset.variant, None));
+                    }
+                    MaiaModel::load(&asset.path, &runtime, 2).map(|m| (asset.variant, Some(m)))
+                });
+                let mut state = lock(&state);
+                if state.game != game {
+                    return;
+                }
+                state.loading = false;
+                match result {
+                    Ok((variant, model)) => {
+                        if let Some(model) = model {
+                            *engine = Some((variant, model));
+                        }
+                        state.variant = Some(variant);
+                    }
+                    Err(e) => {
+                        *engine = None;
+                        state.last_error = Some(e);
+                    }
+                }
+            });
+        if launch.is_err() {
+            let mut s = lock(&self.state);
+            if s.game == game {
+                s.loading = false;
+                s.last_error = Some("Model worker unavailable".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn suggest(&self, args: &Value) -> Result<(), String> {
+        let requested = args["remaining_ms"]
+            .as_u64()
+            .filter(|v| *v <= 7_200_000)
+            .ok_or("Provide the actual remaining clock in milliseconds")?;
+        let increment = args["increment_ms"].as_u64().unwrap_or(0).min(60_000);
+        let initiated = Instant::now();
+        let clock = Duration::from_millis(requested);
+        let deadline = initiated + clock;
+        let (game, revision, ticket, input, mut sparring) = {
+            let mut state = lock(&self.state);
+            check_identity(&state, args)?;
+            if state.loading || state.busy || state.variant.is_none() || clock.is_zero() {
+                return Err("No ready Maia model or clock for this turn".into());
+            }
+            let sparring = state
+                .sparring
+                .take()
+                .ok_or("Start disclosed sparring first")?;
+            if sparring.terminal() {
+                state.sparring = Some(sparring);
+                return Err("The match has ended".into());
+            }
+            let Some((ticket, input)) = state.timeline.begin() else {
+                state.sparring = Some(sparring);
+                return Err("Not the engine's turn, or a suggestion is still pending".into());
+            };
+            state.busy = true;
+            (state.game, state.revision, ticket, input, sparring)
+        };
+        let state = self.state.clone();
+        let worker = self.engine.clone();
+        let result = std::thread::Builder::new()
+            .name("human-gm-move".into())
+            .spawn(move || {
+                let mut engine = lock(&worker);
+                if lock(&state).game != game {
+                    return;
+                }
+                let began = Instant::now();
+                let result = engine
+                    .as_mut()
+                    .ok_or_else(|| "No verified Maia model".to_owned())
+                    .and_then(|(_, m)| {
+                        sparring.choose(
+                            game,
+                            &input,
+                            deadline.saturating_duration_since(began),
+                            Duration::from_millis(increment),
+                            m,
+                        )
+                    });
+                let mut state = lock(&state);
+                if state.game != game || state.revision != revision {
+                    return;
+                }
+                state.busy = false;
+                match result {
+                    Ok(Some(choice))
+                        if state.timeline.stage(
+                            ticket,
+                            &input,
+                            choice.mv,
+                            deadline,
+                            Instant::now(),
+                        ) =>
+                    {
+                        if choice.prepared {
+                            state.hits += 1;
+                        } else {
+                            state.misses += 1;
+                        }
+                        state.suggested =
+                            Some(json!({"uci":choice.mv.to_string(),"wdl":choice.wdl,
+                        "source":"Maia-3", "prepared":choice.prepared,
+                        "decision_ms":initiated.elapsed().as_secs_f64()*1000.0,
+                        "inference_and_policy_ms":began.elapsed().as_secs_f64()*1000.0}));
+                        state.last_error = None;
+                    }
+                    Ok(_) => {
+                        state.timeline.abandon(ticket);
+                        state.last_error = Some("No move before the live deadline".into());
+                    }
+                    Err(e) => {
+                        state.timeline.abandon(ticket);
+                        state.last_error = Some(e);
+                    }
+                }
+                state.sparring = Some(sparring);
+            });
+        if result.is_err() {
+            self.stop();
+            return Err("Could not start the engine worker; restart the match ledger".into());
+        }
+        Ok(())
+    }
+
+    fn confirm(&self, args: &Value) -> Result<(), String> {
+        let mv = parse_move(&args["uci"])?;
+        let (game, revision, next, mut sparring) = {
+            let mut s = lock(&self.state);
+            check_identity(&s, args)?;
+            if s.challenge.is_some() {
+                return Err("Use the separate Recovery Challenge controls".into());
+            }
+            if s.loading || s.busy {
+                return Err("Wait for the engine or stop this match".into());
+            }
+            let mut next = s.position.clone().ok_or("Start a match first")?;
+            let mut sparring = s.sparring.take().ok_or("No active match")?;
+            if sparring.terminal() || !next.play(mv) {
+                s.sparring = Some(sparring);
+                return Err("Move is illegal or the match has ended".into());
+            }
+            if !matches!(s.timeline.observe(&next), Observation::Confirmed(_))
+                || !sparring.observe(s.game, &next)
+            {
+                let game = s.game.wrapping_add(1);
+                *s = State { game, last_error: Some("Confirmed move differed from the staged move. Restart from verified history.".into()), ..State::default() };
+                return Err("Confirmed move differed from the staged move".into());
+            }
+            s.revision = s.revision.wrapping_add(1);
+            s.prepared = 0;
+            let previous = s.position.replace(next.clone());
+            let current_game = s.game;
+            s.commentary = previous
+                .as_ref()
+                .and_then(|before| super::coach::commentary(before, &next));
+            s.dialogue
+                .bind_grounded(current_game, &next, previous.as_ref(), None, None);
+            s.suggested = None;
+            s.last_error = None;
+            let prepare = s.variant.is_some()
+                && !sparring.terminal()
+                && s.side != Some(next.board().side_to_move());
+            if !prepare {
+                s.sparring = Some(sparring);
+                return Ok(());
+            }
+            // Allow incoming moves while background preparation is running.
+            // The prepared copy will be installed only on an exact match.
+            s.sparring = Some(sparring.clone());
+            (s.game, s.revision, next, sparring)
+        };
+        let state = self.state.clone();
+        let worker = self.engine.clone();
+        let _ = std::thread::Builder::new()
+            .name("human-gm-prepare".into())
+            .spawn(move || {
+                let Ok(mut engine) = worker.try_lock() else {
+                    return;
+                };
+                {
+                    let s = lock(&state);
+                    if s.game != game || s.revision != revision || s.busy {
+                        return;
+                    }
+                }
+                let count = engine
+                    .as_mut()
+                    .and_then(|(_, m)| {
+                        sparring
+                            .prepare(game, &next, Duration::from_millis(140), m)
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                let mut s = lock(&state);
+                if s.game == game && s.revision == revision && !s.busy {
+                    s.prepared = count;
+                    s.sparring = Some(sparring);
+                }
+            });
+        Ok(())
+    }
+
+    fn ask(&self, args: &Value) -> Result<Value, String> {
+        let mut state = lock(&self.state);
+        check_identity(&state, args)?;
+        let question = args["question"].as_str().ok_or("Enter a Coach question")?;
+        let game = state.game;
+        let position = state
+            .position
+            .clone()
+            .ok_or("Start a Human GM session first")?;
+        let ticket = state
+            .dialogue
+            .ask(game, &position, question)
+            .ok_or("Enter a shorter, non-empty question")?;
+        let answer = state
+            .dialogue
+            .complete(ticket, "[]")
+            .ok_or("This Coach answer became stale")?;
+        Ok(
+            json!({"answer":answer,"source":"confirmed position and legal chess rules","game":game,"revision":state.revision}),
+        )
+    }
+
+    fn challenge_attempt(&self, args: &Value) -> Result<Value, String> {
+        let mut state = lock(&self.state);
+        check_identity(&state, args)?;
+        let challenge = state.challenge.ok_or("No Recovery Challenge selected")?;
+        let position = state.position.as_ref().ok_or("No starting position")?;
+        let mv = parse_move(&args["uci"])?;
+        let result = match challenge.evaluate(position, mv) {
+            recovery::Attempt::FeaturedResource { explanation } => {
+                json!({"correct":true,"explanation":explanation})
+            }
+            recovery::Attempt::OtherLegal { hint } => json!({"correct":false,"hint":hint}),
+            _ => return Err("Illegal move for this challenge".into()),
+        };
+        state.challenge_attempts = state.challenge_attempts.saturating_add(1);
+        Ok(json!({"attempt":state.challenge_attempts, "result":result}))
+    }
+
+    fn status(&self) -> Value {
+        let s = lock(&self.state);
+        let p = s.position.as_ref();
+        let board = p.map(LocalPosition::board);
+        json!({"available":true,"disclosure":DISCLOSURE,"game":s.game,"revision":s.revision,
+            "side":s.side.map(side_name), "turn":board.map(|b|side_name(b.side_to_move())),
+            "checks":board.map_or(0,|b|b.checkers().popcnt()),
+            "board_status":board.map(|b|format!("{:?}",b.status())),
+            "terminal":s.sparring.as_ref().is_some_and(Sparring::terminal),
+            "legal_moves":board.map(|b|MoveGen::new_legal(b).map(|mv|mv.to_string()).collect::<Vec<_>>()),
+            "history":p.map(|p|p.history().iter().map(ToString::to_string).collect::<Vec<_>>()),
+            "starting_fen":p.map(LocalPosition::starting_fen),
+            "model":s.variant.map(assets::Variant::filename), "loading":s.loading,"busy":s.busy,
+            "commentary":s.commentary,"suggested":s.suggested, "error":s.last_error, "prepared":s.prepared,
+            "prediction_hits":s.hits,"prediction_misses":s.misses,"review":s.review,
+            "challenge":s.challenge.map(|c|c.id),"challenges":recovery::CHALLENGES.iter().map(|c|
+                json!({"id":c.id,"title":c.title,"fen":c.fen,"disadvantage":c.disadvantage})).collect::<Vec<_>>(),
+            "challenge_disclosure":recovery::DISCLOSURE})
+    }
+}
+
+fn check_identity(s: &State, args: &Value) -> Result<(), String> {
+    if args["game"].as_u64() != Some(s.game) || args["revision"].as_u64() != Some(s.revision) {
+        return Err("This action is for a different game or position".into());
+    }
+    Ok(())
+}
+fn side_name(color: Color) -> &'static str {
+    if color == Color::White {
+        "white"
+    } else {
+        "black"
+    }
+}
+fn parse_move(v: &Value) -> Result<ChessMove, String> {
+    v.as_str()
+        .filter(|s| s.is_ascii() && matches!(s.len(), 4 | 5))
+        .ok_or("Enter a UCI move, e.g. e2e4")?
+        .parse()
+        .map_err(|_| "Invalid UCI move".into())
+}
+fn path_arg(args: &Value, field: &str, required: bool) -> Result<PathBuf, String> {
+    if !required {
+        return Ok(PathBuf::new());
+    }
+    args[field]
+        .as_str()
+        .filter(|s| s.len() <= 4096)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| format!("Missing app-private {field}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_replays_legally_rejects_stale_submissions_and_stops() {
+        let w = Workbench::default();
+        assert!(w
+            .request("human_gm_start", &json!({"review":true,"side":"white"}))
+            .is_err());
+        let root = w
+            .request(
+                "human_gm_start",
+                &json!({"disclosed":true,"review":true,"side":"white","history":["e2e4"]}),
+            )
+            .unwrap();
+        assert_eq!(root["turn"], "black");
+        assert!(w
+            .request(
+                "human_gm_confirm",
+                &json!({"game":root["game"],"revision":0,"uci":"e2e4"})
+            )
+            .is_err());
+        let updated = w
+            .request(
+                "human_gm_confirm",
+                &json!({"game":root["game"],"revision":0,"uci":"e7e5"}),
+            )
+            .unwrap();
+        assert_eq!(updated["history"], json!(["e2e4", "e7e5"]));
+        assert!(w
+            .request(
+                "human_gm_confirm",
+                &json!({"game":root["game"],"revision":0,"uci":"g1f3"})
+            )
+            .is_err());
+        assert!(updated["commentary"].as_str().unwrap().contains("e5"));
+        let answer = w
+            .request(
+                "human_gm_ask",
+                &json!({"game":root["game"],"revision":1,"question":"What did black play?"}),
+            )
+            .unwrap();
+        assert!(answer["answer"].is_string());
+        assert!(w
+            .request(
+                "human_gm_ask",
+                &json!({"game":root["game"],"revision":0,"question":"What now?"})
+            )
+            .is_err());
+        let stopped = w.request("human_gm_stop", &json!({})).unwrap();
+        assert!(stopped["turn"].is_null());
+    }
+
+    #[test]
+    fn challenges_require_opt_in_and_do_not_modify_match_history() {
+        let w = Workbench::default();
+        let root = w
+            .request(
+                "human_gm_start",
+                &json!({"disclosed":true,"side":"white","challenge":"knight-fork-to-draw"}),
+            )
+            .unwrap();
+        let try_move = json!({"game":root["game"],"revision":root["revision"],"uci":"d5f6"});
+        let a = w.request("human_gm_challenge_attempt", &try_move).unwrap();
+        assert_eq!(a["result"]["correct"], true);
+        assert_eq!(a["attempt"], 1);
+        assert_eq!(w.status()["history"], json!([]));
+        assert!(w.request("human_gm_confirm", &try_move).is_err());
+    }
+}

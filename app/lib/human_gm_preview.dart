@@ -1,0 +1,364 @@
+part of 'main.dart';
+
+/// Separate ledger for explicit, disclosed practice and move-by-move review.
+/// It does not capture a board, add a practice board or send touch events.
+class _HumanGmPreview extends StatefulWidget {
+  const _HumanGmPreview({required this.pilot});
+  final PilotController pilot;
+
+  @override
+  State<_HumanGmPreview> createState() => _HumanGmPreviewState();
+}
+
+class _HumanGmPreviewState extends State<_HumanGmPreview> {
+  final _fen = TextEditingController();
+  final _history = TextEditingController();
+  final _move = TextEditingController();
+  final _clock = TextEditingController();
+  final _question = TextEditingController();
+  Map<String, dynamic> _state = {};
+  String? _report;
+  String? _error;
+  String _side = 'white';
+  bool _disclosed = false;
+  bool _calling = false;
+  bool _importing = false;
+  bool _listening = false;
+  bool _commentaryEnabled = true;
+  bool get _active => _state['turn'] is String;
+  bool get _working => _state['loading'] == true || _state['busy'] == true;
+
+  @override
+  void initState() {
+    super.initState();
+    _call('status');
+  }
+
+  @override
+  void dispose() {
+    // Stop only the isolated Human GM session, not Standard Chess.
+    _voice('close');
+    widget.pilot
+        .humanGm('human_gm_stop')
+        .then<void>((_) {}, onError: (Object _) {});
+    for (final controller in [_fen, _history, _move, _clock, _question]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _call(
+    String action, [
+    Map<String, dynamic> extra = const {},
+  ]) async {
+    if (_calling) return;
+    setState(() {
+      _calling = true;
+      _error = null;
+    });
+    final key = {'game': _state['game'], 'revision': _state['revision']};
+    try {
+      final response = await widget.pilot.humanGm('human_gm_$action', {
+        ...key,
+        ...extra,
+      });
+      if (!mounted || response == null) return;
+      setState(() {
+        if (response['available'] == true) {
+          if (response['game'] != _state['game'] ||
+              response['revision'] != _state['revision'])
+            _report = null;
+          _state = response;
+        } else if (response['result'] case final Map attempt) {
+          _report = (attempt['explanation'] ?? attempt['hint']).toString();
+        } else if (response['answer'] case final String answer) {
+          _report = answer;
+        }
+      });
+    } catch (e) {
+      if (mounted)
+        setState(() => _error = e is PlatformException ? e.message : '$e');
+    } finally {
+      if (mounted) {
+        setState(() => _calling = false);
+        if (_working) {
+          Future<void>.delayed(const Duration(milliseconds: 250), () {
+            if (mounted && _working) _call('status');
+          });
+        }
+      }
+    }
+  }
+
+  Future<void> _voice(String action, {String? text}) async {
+    if (action == 'listen') setState(() => _listening = true);
+    try {
+      final answer = await AndroidPlatform.channel.invokeMethod<String>(
+        'humanGmVoice',
+        jsonEncode({
+          'action': action,
+          'identity': '${_state['game']}:${_state['revision']}',
+          if (text != null) 'text': text,
+        }),
+      );
+      if (action == 'listen' && mounted && answer != null)
+        _question.text = answer;
+    } catch (e) {
+      if (mounted && action != 'close')
+        setState(() => _error = e is PlatformException ? e.message : '$e');
+    } finally {
+      if (action == 'listen' && mounted) setState(() => _listening = false);
+    }
+  }
+
+  Future<void> _import() async {
+    setState(() => _importing = true);
+    try {
+      final filename = await AndroidPlatform.channel.invokeMethod<String>(
+        'humanGmImport',
+      );
+      if (mounted && filename != null)
+        setState(() => _report = 'Verified and imported $filename.');
+    } catch (e) {
+      if (mounted)
+        setState(() => _error = e is PlatformException ? e.message : '$e');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  void _start({bool review = false, String? challenge}) {
+    _call('start', {
+      'disclosed': _disclosed,
+      'review': review,
+      'side': _side,
+      if (challenge != null) 'challenge': challenge,
+      if (challenge == null && _fen.text.trim().isNotEmpty)
+        'fen': _fen.text.trim(),
+      if (challenge == null && _history.text.trim().isNotEmpty)
+        'history': _history.text.trim().split(RegExp(r'\s+')),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final suggestion = _state['suggested'] as Map?;
+    final challenges = _state['challenges'] as List? ?? [];
+    final challenge = _state['challenge'] as String?;
+    final check = switch (_state['checks']) {
+      2 => 'Double check',
+      1 => 'Check',
+      _ => 'Not in check',
+    };
+    final blocked = _calling || _working;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Human GM')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            _state['disclosure'] as String? ??
+                'Disclosed Maia-3 engine. Only for supported practice and review.',
+          ),
+          const SizedBox(height: 8),
+          if (!_active) ...[
+            CheckboxListTile(
+              title: const Text(
+                'I understand this is engine-assisted practice',
+              ),
+              value: _disclosed,
+              onChanged: (value) => setState(() => _disclosed = value ?? false),
+            ),
+            OutlinedButton(
+              onPressed: _importing ? null : _import,
+              child: Text(
+                _importing
+                    ? 'Verifying model…'
+                    : 'Import a privately obtained, compatible Maia model',
+              ),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _side,
+              decoration: const InputDecoration(labelText: 'Human GM side'),
+              items: const [
+                DropdownMenuItem(value: 'white', child: Text('White')),
+                DropdownMenuItem(value: 'black', child: Text('Black')),
+              ],
+              onChanged: (value) => setState(() => _side = value ?? 'white'),
+            ),
+            TextField(
+              controller: _fen,
+              maxLines: 2,
+              maxLength: 160,
+              decoration: const InputDecoration(
+                labelText: 'Starting FEN (optional)',
+              ),
+            ),
+            TextField(
+              controller: _history,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Moves already played (UCI, e.g. e2e4 e7e5)',
+              ),
+            ),
+            FilledButton(
+              onPressed: !_disclosed || blocked || _importing
+                  ? null
+                  : () => _start(),
+              child: const Text('Start disclosed sparring ledger'),
+            ),
+            OutlinedButton(
+              onPressed: !_disclosed || blocked
+                  ? null
+                  : () => _start(review: true),
+              child: const Text('Review a position without Maia'),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _state['challenge_disclosure'] as String? ?? 'Recovery Challenge',
+            ),
+            for (final entry in challenges.whereType<Map>())
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('${entry['title']}'),
+                subtitle: Text('${entry['disadvantage']}'),
+                onTap: !_disclosed || blocked
+                    ? null
+                    : () => _start(challenge: '${entry['id']}'),
+              ),
+          ] else ...[
+            Text(
+              _state['loading'] == true
+                  ? 'Verifying and loading the Maia model…'
+                  : 'Model: ${_state['model'] ?? 'Not loaded'}',
+            ),
+            Text(
+              'Turn: ${_state['turn']} · $check · ${_state['board_status']}',
+            ),
+            if (_state['terminal'] == true) const Text('Match ended.'),
+            if (challenge != null)
+              SelectableText('Starting FEN: ${_state['starting_fen']}'),
+            if (_state['history'] case final List history)
+              SelectableText(
+                'Confirmed moves: ${history.isEmpty ? 'None' : history.join(' ')}',
+              ),
+            if (suggestion != null) ...[
+              Text(
+                'Human GM suggests ${suggestion['uci']} (not yet confirmed)',
+              ),
+              Text(
+                'Decision: ${(suggestion['decision_ms'] as num?)?.toStringAsFixed(1) ?? '—'} ms'
+                '${suggestion['prepared'] == true ? ' · Prepared reply' : ''}',
+              ),
+              if (suggestion['wdl'] case final List values
+                  when values.length == 3)
+                Text(
+                  'Maia win/draw/loss estimate for the side to move: '
+                  '${values.map((v) => '${((v as num) * 100).toStringAsFixed(0)}%').join(' / ')}',
+                ),
+            ],
+            if (challenge == null && _state['review'] != true) ...[
+              Text(
+                'Prepared: ${_state['prepared']} · Hits: ${_state['prediction_hits']} · Fresh: ${_state['prediction_misses']}',
+              ),
+              TextField(
+                controller: _clock,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Actual clock left in milliseconds',
+                ),
+              ),
+              FilledButton(
+                onPressed:
+                    blocked ||
+                        _state['model'] == null ||
+                        suggestion != null ||
+                        _state['turn'] != _state['side'] ||
+                        _state['terminal'] == true
+                    ? null
+                    : () => _call('suggest', {
+                        'remaining_ms': int.tryParse(_clock.text),
+                      }),
+                child: const Text('Ask Maia for a move'),
+              ),
+            ],
+            TextField(
+              controller: _move,
+              maxLength: 5,
+              decoration: const InputDecoration(
+                labelText: 'Move in UCI (such as e2e4)',
+              ),
+            ),
+            OutlinedButton(
+              onPressed:
+                  blocked || (_state['terminal'] == true && challenge == null)
+                  ? null
+                  : () => _call(
+                      challenge == null ? 'confirm' : 'challenge_attempt',
+                      {'uci': _move.text.trim()},
+                    ),
+              child: Text(
+                challenge == null
+                    ? 'Confirm move actually played'
+                    : 'Try this recovery move',
+              ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              title: const Text('Show confirmed move commentary'),
+              value: _commentaryEnabled,
+              onChanged: (value) => setState(() => _commentaryEnabled = value),
+            ),
+            if (_commentaryEnabled)
+              if (_state['commentary'] case final String comment) Text(comment),
+            TextField(
+              controller: _question,
+              maxLength: 320,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Ask Coach'),
+            ),
+            OutlinedButton(
+              onPressed: _calling
+                  ? null
+                  : () => _call('ask', {'question': _question.text}),
+              child: const Text('Ask Coach'),
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _listening ? null : () => _voice('listen'),
+                  child: Text(_listening ? 'Listening…' : 'Dictate question'),
+                ),
+                TextButton(
+                  onPressed: _report == null
+                      ? null
+                      : () => _voice('speak', text: _report),
+                  child: const Text('Read answer aloud'),
+                ),
+                TextButton(
+                  onPressed: () => _voice('interrupt'),
+                  child: const Text('Stop voice'),
+                ),
+                TextButton(
+                  onPressed: () => _voice('mute'),
+                  child: const Text('Mute'),
+                ),
+              ],
+            ),
+            TextButton(
+              onPressed: _calling ? null : () => _call('stop'),
+              child: const Text('Stop Human GM'),
+            ),
+          ],
+          if (_report != null) SelectableText(_report!),
+          if ((_error ?? _state['error']) case final String message)
+            Text(
+              message,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+    );
+  }
+}

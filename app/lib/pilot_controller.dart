@@ -10,6 +10,7 @@ class PilotController extends ChangeNotifier {
   final AndroidPlatform? android;
   PilotController({AndroidPlatform? android})
     : android = android ?? (Platform.isAndroid ? AndroidPlatform() : null);
+  bool get hasHumanGmPreview => _resources['human_gm_preview'] == true;
   bool get isAndroid => android != null;
   Map<String, dynamic>? platformState;
   Map<String, dynamic> _resources = {};
@@ -149,6 +150,19 @@ class PilotController extends ChangeNotifier {
     await Isolate.run(
       () => NativeClient(path).request({'command': 'open_log_folder'}),
     );
+  }
+
+  Future<Map<String, dynamic>?> humanGm(
+    String name, [Map<String, dynamic> values = const {}]
+  ) async {
+    final session = _session;
+    final platform = android;
+    if (session == null || platform == null || _disposed ||
+        !hasHumanGmPreview || !name.startsWith('human_gm_')) return null;
+    final result = await platform.request({
+      ...values, 'command': name, 'session': session,
+    });
+    return _session == session && !_disposed ? result : null;
   }
 
   Future<Map<String, dynamic>?> read(

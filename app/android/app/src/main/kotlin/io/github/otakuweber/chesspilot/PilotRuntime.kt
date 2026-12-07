@@ -44,6 +44,14 @@ object PilotRuntime {
         if (closing || session != id) return null
         check(name !in setOf("open", "close", "authorize_game", "auto_scan", "capture_lost",
             "configure_diagnostics", "overlay_surfaces")) { "Android owns this session action" }
+        if (name.startsWith("human_gm_")) {
+            check(BuildConfig.HUMAN_GM_PREVIEW) { "Human GM preview is not enabled" }
+            if (name == "human_gm_start") {
+                check(captureEpoch == 0L) { "Stop screen sharing before opening a Human GM match ledger" }
+                values.put("model_directory", initialization.getString("human_gm_directory"))
+                values.put("runtime_path", initialization.getString("runtime_path"))
+            }
+        }
         return action(name, values).toString()
     }
 
@@ -143,6 +151,8 @@ object PilotRuntime {
                 "# ChessPilot Engine Configuration\nsetoption name Hash value 128\nsetoption name Threads value 2\n"
             )
             initialization = JSONObject()
+                .put("human_gm_preview", BuildConfig.HUMAN_GM_PREVIEW)
+                .put("human_gm_directory", HumanGmFiles.directory(context).absolutePath)
                 .put("engine_path", "$native/$engine")
                 .put("fallback_engine_path", if (stableReady) "$native/$stable" else null)
                 .put("engine_selection_note", if (!developmentReady) "Development executable or verified network unavailable" else null)
@@ -173,6 +183,7 @@ object PilotRuntime {
     }
     @Synchronized fun attachCapture(epoch: Long) {
         check(sessionId() != null && captureEpoch == 0L) { "PlyNova cannot attach this capture" }
+        if (BuildConfig.HUMAN_GM_PREVIEW) command("human_gm_stop")
         command("authorize_game")
         captureEpoch = epoch
         platformError = null

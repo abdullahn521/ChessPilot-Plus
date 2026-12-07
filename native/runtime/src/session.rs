@@ -135,6 +135,8 @@ pub struct Session {
     state: Mutex<State>,
     engine: Mutex<Option<EngineService>>,
     practice: crate::practice::Practice,
+    #[cfg(feature = "human-gm-preview")]
+    pub(crate) human_gm: crate::human_gm::workbench::Workbench,
     vision: Mutex<Option<BoardReader<OnnxPredictor>>>,
     cancelled: AtomicBool,
     closed: AtomicBool,
@@ -154,6 +156,8 @@ impl Default for Session {
             state: Mutex::new(State::default()),
             engine: Mutex::new(None),
             practice: crate::practice::Practice::default(),
+            #[cfg(feature = "human-gm-preview")]
+            human_gm: crate::human_gm::workbench::Workbench::default(),
             vision: Mutex::new(None),
             cancelled: AtomicBool::new(false),
             closed: AtomicBool::new(false),

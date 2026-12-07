@@ -16,8 +16,39 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private var consentPending = false
+    private var modelImport: MethodChannel.Result? = null
+    private var gmVoice: HumanGmVoice? = null
+    private var voiceKey: String? = null
+    private var voiceRequest: MethodChannel.Result? = null
+    private var wantsPermission = false
+    private fun clearVoice(next: String? = null) {
+        if (voiceKey == next) return
+        voiceKey = next
+        wantsPermission = false
+        gmVoice?.setContext(next)
+        voiceRequest?.success(null)
+        voiceRequest = null
+    }
+    private fun liveVoiceKey(): String? = if (!BuildConfig.HUMAN_GM_PREVIEW) null else runCatching {
+        val state = PilotRuntime.command("human_gm_status")
+        if (state.isNull("turn")) null else "${state.getLong("game")}:${state.getLong("revision")}"
+    }.getOrNull()
+    private fun dictate() {
+        val key = voiceKey ?: return
+        val voice = gmVoice ?: return
+        voice.listen(key, { text ->
+            val request = voiceRequest
+            voiceRequest = null
+            request?.success(text.takeIf { key == liveVoiceKey() })
+        }, { message ->
+            val request = voiceRequest
+            voiceRequest = null
+            request?.error("human_gm_voice", message, null)
+        })
+    }
     override fun onResume() { super.onResume();PilotRuntime.dashboard(true) }
-    override fun onPause() { PilotRuntime.dashboard(false);super.onPause() }
+    override fun onPause() { if (!wantsPermission) clearVoice(); PilotRuntime.dashboard(false);super.onPause() }
+    override fun onDestroy() { clearVoice(); gmVoice?.close(); gmVoice = null; super.onDestroy() }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "chesspilot/android").setMethodCallHandler { call, result ->
@@ -32,9 +63,63 @@ class MainActivity : FlutterActivity() {
                             }
                         },"ChessPilot setup").start()
                     }
+                    "humanGmImport" -> {
+                        check(BuildConfig.HUMAN_GM_PREVIEW && modelImport == null) {
+                            "Model import is unavailable or already in progress"
+                        }
+                        modelImport = result
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 903)
+                        } catch (e: Exception) {
+                            modelImport = null
+                            throw e
+                        }
+                    }
+                    "humanGmVoice" -> {
+                        check(BuildConfig.HUMAN_GM_PREVIEW) { "Human GM voice is unavailable" }
+                        val args = JSONObject(call.arguments as String)
+                        val action = args.getString("action")
+                        if (action == "close") {
+                            clearVoice()
+                            result.success(null)
+                        } else {
+                            val key = liveVoiceKey()
+                            check(key != null && args.optString("identity") == key) { "Coach position changed" }
+                            clearVoice(key)
+                            val voice = gmVoice ?: HumanGmVoice(applicationContext).also { gmVoice = it; it.setContext(key) }
+                            when (action) {
+                                "speak" -> {
+                                    voice.setMuted(false)
+                                    val outcome = voice.speak(key, args.getString("text"))
+                                    check(outcome != HumanGmVoice.SpeechResult.UNAVAILABLE) { "No local speech voice is available" }
+                                    result.success(outcome.name)
+                                }
+                                "mute" -> { voice.setMuted(true); result.success(null) }
+                                "interrupt" -> {
+                                    voice.interrupt()
+                                    voiceRequest?.success(null)
+                                    voiceRequest = null
+                                    result.success(null)
+                                }
+                                "listen" -> {
+                                    check(voiceRequest == null) { "Microphone is already listening" }
+                                    voiceRequest = result
+                                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                        wantsPermission = true
+                                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 904)
+                                    } else dictate()
+                                }
+                                else -> error("Unknown voice action")
+                            }
+                        }
+                    }
                     "sessionRequest" -> {
                         val request = org.json.JSONObject(call.arguments as String)
-                        result.success(PilotRuntime.requestFor(request.getLong("session"), request.getString("command"), request))
+                        val command = request.getString("command")
+                        if (command in setOf("human_gm_start", "human_gm_confirm", "human_gm_stop")) clearVoice()
+                        result.success(PilotRuntime.requestFor(request.getLong("session"), command, request))
                     }
                     "status" -> {
                         if (PilotRuntime.dashboardVisible) CloudIntelligence.poll()
@@ -187,9 +272,35 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 902 && consentPending) requestCaptureConsent()
+        if (requestCode == 904 && wantsPermission) {
+            wantsPermission = false
+            if (voiceKey != liveVoiceKey()) clearVoice()
+            else if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) dictate()
+            else {
+                voiceRequest?.error("human_gm_voice", "Microphone permission denied. You can still type.", null)
+                voiceRequest = null
+            }
+        }
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 903) {
+            val result = modelImport ?: return
+            modelImport = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                result.success(null)
+            } else {
+                val context = applicationContext
+                Thread({
+                    val imported = runCatching { HumanGmFiles.import(context, uri) }
+                    runOnUiThread {
+                        imported.fold({ result.success(it) }, { result.error("model_import", it.message, null) })
+                    }
+                }, "Human GM model import").start()
+            }
+            return
+        }
         if (requestCode != 901) return
         consentPending = false
         if (resultCode != Activity.RESULT_OK || data == null) {

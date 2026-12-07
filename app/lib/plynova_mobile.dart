@@ -248,6 +248,15 @@ class _PlyNovaMobileState extends State<_PlyNovaMobile> {
     final timing = state['timing'] as Map? ?? {};
     final score = analysis['score'] as Map? ?? {};
     return [
+      if (pilot.hasHumanGmPreview)
+        ListTile(
+          leading: const Icon(Icons.psychology_outlined),
+          title: const Text('Human GM'),
+          subtitle: const Text('Disclosed Maia-3 sparring and review preview'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => _HumanGmPreview(pilot: pilot),
+          )),
+        ),
       _panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

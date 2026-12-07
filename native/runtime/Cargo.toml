@@ -9,6 +9,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 human-gm-qualification = []
+human-gm-preview = []
 
 [[bin]]
 name = "maia_probe"

@@ -52,11 +52,13 @@ pub(crate) struct Choice {
     pub(crate) wdl: Option<[f32; 3]>,
 }
 
+#[derive(Clone)]
 struct Prepared {
     position: LocalPosition,
     choice: Choice,
 }
 
+#[derive(Clone)]
 pub(crate) struct Sparring {
     session: u64,
     position: LocalPosition,
@@ -261,7 +263,7 @@ impl Sparring {
         valid
     }
 
-    fn terminal(&self) -> bool {
+    pub(crate) fn terminal(&self) -> bool {
         self.position.board().status() != BoardStatus::Ongoing
             || self.halfmoves >= 100
             || self

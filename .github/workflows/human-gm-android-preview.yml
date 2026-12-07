@@ -1,0 +1,64 @@
+name: Human GM Android preview qualification
+on:
+  push:
+    branches: ['dot/plynova-human-gm']
+    paths: ['native/**', 'app/**', '.github/workflows/human-gm-android-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: human-gm-android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64:
+    if: github.ref == 'refs/heads/dot/plynova-human-gm'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.92.0
+      ORG_GRADLE_PROJECT_plynovaHumanGmPreview: 'true'
+      CHESSPILOT_LIBRARY_PATH: ${{ github.workspace }}/native/target/debug/deps/libchesspilot_runtime.so
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned Flutter, Rust and Android prerequisites
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --target aarch64-linux-android
+          flutter_version="$(jq -r .flutter app/.fvmrc)"
+          git clone --depth 1 --branch "$flutter_version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Test regular and preview native code
+        run: |
+          cargo test --locked --manifest-path native/Cargo.toml --workspace
+          cargo test --locked --manifest-path native/Cargo.toml --workspace --features chesspilot-runtime/human-gm-preview
+      - name: Prepare ARM64 Stockfish and board recognition assets
+        shell: pwsh
+        run: ./tool/prepare_android.ps1 -AndroidSdk $env:ANDROID_HOME -Abis arm64-v8a
+      - name: Analyse, test and build separate preview
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter build apk --debug --target-platform android-arm64
+      - name: Test Kotlin and inspect app ID, signing and bundled files
+        run: |
+          cd app/android
+          bash ./gradlew :app:testDebugUnitTest -Ptarget-platform=android-arm64
+          cd ../..
+          apk=app/build/app/outputs/flutter-apk/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "${tools}/aapt" dump badging "$apk" | grep -E "^package: name='io\.github\.abdullahn521\.chesspilotplus\.humangmpreview'"
+          "${tools}/apksigner" verify --print-certs "$apk"
+          sha256sum "$apk"
+          unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/libchesspilot_runtime.so$'
+          if unzip -Z1 "$apk" | grep -Ei '(maia3.*\.onnx|gemma.*\.(litertlm|task))$'; then
+            echo "Private model must not be bundled"
+            exit 1
+          fi

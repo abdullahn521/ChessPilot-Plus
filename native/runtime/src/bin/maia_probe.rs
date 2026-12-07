@@ -63,6 +63,10 @@ fn worker(graph: &str, digest: &str, runtime: &str) -> Result<(), String> {
                 return Err("Benchmark request is too large".into());
             }
             let data: serde_json::Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            let command = data["command"].as_str().unwrap_or("choose");
+            if command == "recovery_fixtures" {
+                return Ok(human_gm::ProbeEngine::recovery_fixtures());
+            }
             let fen = data["fen"].as_str().ok_or("Missing FEN")?;
             let history = data["moves"]
                 .as_array()
@@ -82,13 +86,23 @@ fn worker(graph: &str, digest: &str, runtime: &str) -> Result<(), String> {
                     .map(Duration::from_millis)
                     .ok_or("Invalid clock")
             };
-            engine.choose(
-                fen,
-                &history,
-                [rating("own")?, rating("opponent")?],
-                ms("remaining_ms")?,
-                ms("increment_ms")?,
-            )
+            let ratings = [rating("own")?, rating("opponent")?];
+            let remaining = ms("remaining_ms")?;
+            let increment = ms("increment_ms")?;
+            match command {
+                "choose" => engine.choose(fen, &history, ratings, remaining, increment),
+                "benchmark_prediction" => engine.benchmark_prediction(
+                    fen,
+                    &history,
+                    ratings,
+                    data["opponent_move"].as_str().ok_or("Missing opponent move")?,
+                    remaining,
+                    increment,
+                    ms("prepare_ms")?,
+                    data["prepared_first"].as_bool().ok_or("Missing measurement order")?,
+                ),
+                _ => Err("Unknown benchmark command".into()),
+            }
         })();
         let response = result.unwrap_or_else(|error| serde_json::json!({"error": error}));
         writeln!(stdout, "{response}")

@@ -76,6 +76,12 @@ impl MatchTimeline {
         true
     }
 
+    pub(crate) fn abandon(&mut self, ticket: Ticket) {
+        if self.pending == Some(Pending::Calculating(ticket)) {
+            self.pending = None;
+        }
+    }
+
     /// Apply only a trusted, fully reconstructed one-ply observation.
     /// Ambiguity stops this session rather than filling missing history.
     pub(crate) fn observe(&mut self, actual: &LocalPosition) -> Observation {

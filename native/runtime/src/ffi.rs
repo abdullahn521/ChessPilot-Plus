@@ -113,6 +113,12 @@ pub fn request(value: Value) -> Result<Value, String> {
         .get(&id)
         .cloned()
         .ok_or("Session is closed or unknown")?;
+    if command.starts_with("human_gm_") {
+        #[cfg(feature = "human-gm-preview")]
+        return session.human_gm.request(command, &value);
+        #[cfg(not(feature = "human-gm-preview"))]
+        return Err("Human GM preview is not enabled in this build".into());
+    }
     if !matches!(command, "status" | "tablebase_take" | "practice_status") {
         log::debug!(target:"session","Session {id}: {command}");
     }
@@ -219,6 +225,8 @@ pub fn request(value: Value) -> Result<Value, String> {
                 .lock()
                 .map_err(|_| "Session registry unavailable")?
                 .remove(&id);
+            #[cfg(feature = "human-gm-preview")]
+            session.human_gm.stop();
             session.close();
             log::info!(target:"session","Closed session {id}");
             crate::diagnostics::flush();

@@ -268,3 +268,9 @@ included. If privately provisioning a model, use the official exporter after
 checking individual-use terms, then use `maia_probe --verify-private MODELS ORT`.
 The model identifier is shown; missing 23M can select qualified 5M, corruption
 is surfaced and does not trigger a silent fallback.
+
+### Human GM isolated Android preview continuation
+
+Base remains `dot/plynova-human-gm`. Default app is unchanged in identity; opt-in `plynovaHumanGmPreview=true` uses the separate `.humangmpreview` package and Cargo `human-gm-preview` feature. Do not merge or distribute before qualification. `workbench.rs` owns model jobs, move acknowledgement, challenge attempts, and Coach context independently of Standard Chess. `HumanGmFiles.kt` performs private whitelisted import. `HumanGmVoice.kt` is on-device and defaults to muted. No graph is included. Existing no-review board capture and recognition are gated separately.
+
+Tests: combined native preview host suite 196 passed plus 2 focused FFI integration tests, 13 optional skipped. Four separately compiled Android API 31 JVM voice-state tests passed. Run new Android preview CI and inspect compiler/package evidence; then follow `docs/HUMAN_GM_PHONE_TEST.md` for phone verification. If speech is missing, inspect device capability rather than routing private input to a network service. Exact remaining status and next actions: `docs/HUMAN_GM_MASTER_CHECKLIST.md`.
