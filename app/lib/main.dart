@@ -6,6 +6,7 @@ import 'pilot_controller.dart';
 import 'android_platform.dart';
 import 'diagnostics.dart';
 import 'desktop_platform.dart';
+import 'review_assessment_card.dart';
 
 part 'plynova_mobile.dart';
 part 'human_gm_preview.dart';

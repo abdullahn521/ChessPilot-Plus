@@ -323,14 +323,7 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
                   case final String assessmentStatus)
                 Text(assessmentStatus),
               if (_state['assessment'] case final Map assessment) ...[
-                Text(
-                  '${assessment['label']} · ${assessment['source']} · depth ${assessment['depth']}',
-                ),
-                Text('${assessment['description']}'),
-                SelectableText(
-                  'Best line: ${(assessment['best_line'] as List).join(' ')}\n'
-                  'Played line: ${(assessment['played_line'] as List).join(' ')}',
-                ),
+                ReviewAssessmentCard(assessment: assessment),
               ],
             ],
             if (challenge != null)
