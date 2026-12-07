@@ -147,9 +147,13 @@ pub(crate) fn detect_frame(
     if frame.bounds.width != frame.image.width() || frame.bounds.height != frame.image.height() {
         return Err("Capture dimensions changed without updating coordinate metadata".into());
     }
+    let source_age_at_start = frame.captured_at.elapsed();
+    let started = Instant::now();
     let boxes = reader
         .get_positions(&frame.image, refined, cancelled)?
         .unwrap_or_default();
+    log::debug!(target:"vision", "scan source_age_at_start_ms={} processing_ms={} source_age_at_end_ms={} inferences={}",
+        source_age_at_start.as_millis(), started.elapsed().as_millis(), frame.captured_at.elapsed().as_millis(), reader.inference_count);
     Ok(RawObservation {
         boxes,
         source: frame.bounds,

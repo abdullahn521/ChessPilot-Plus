@@ -18,6 +18,11 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
   final _question = TextEditingController();
   Map<String, dynamic> _state = {};
   String? _report;
+  ({String text, String? source})? _coachAnswer;
+  String? _coachError;
+  Map? _coachDiagnostics;
+  bool _askingCoach = false;
+  int _coachRequest = 0;
   String? _error;
   String _side = 'white';
   bool _disclosed = false;
@@ -69,6 +74,7 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
           _commentaryEnabled = saved['commentary'] == true;
           _autoVoice = saved['voice'] == true;
           _conversationEnabled = saved['conversation'] != false;
+          if (!_conversationEnabled) _clearCoach();
           _preferredMode = saved['prefer_human_gm'] == true;
           _localCoachBuild = saved['local_coach_build'] == true;
         });
@@ -89,6 +95,9 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
     setState(() {
       _calling = true;
       _error = null;
+      if (action == 'start' || action == 'confirm' || action == 'stop') {
+        _clearCoach();
+      }
     });
     final key = {'game': _state['game'], 'revision': _state['revision']};
     try {
@@ -102,12 +111,11 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
           if (response['game'] != _state['game'] ||
               response['revision'] != _state['revision']) {
             _report = null;
+            _clearCoach();
           }
           _state = response;
         } else if (response['result'] case final Map attempt) {
           _report = (attempt['explanation'] ?? attempt['hint']).toString();
-        } else if (response['answer'] case final String answer) {
-          _report = answer;
         }
       });
       if (_autoVoice) {
@@ -139,6 +147,92 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
         }
       }
     }
+  }
+
+  void _clearCoach() {
+    _coachRequest++;
+    _askingCoach = false;
+    _coachAnswer = null;
+    _coachError = null;
+    _coachDiagnostics = null;
+  }
+
+  Future<void> _askCoach() async {
+    final question = _question.text.trim();
+    final game = _state['game'];
+    final revision = _state['revision'];
+    if (!_active ||
+        _calling ||
+        _askingCoach ||
+        question.isEmpty ||
+        game is! int ||
+        revision is! int) {
+      return;
+    }
+    final request = ++_coachRequest;
+    bool current() =>
+        mounted &&
+        request == _coachRequest &&
+        game == _state['game'] &&
+        revision == _state['revision'];
+    setState(() {
+      _askingCoach = true;
+      _coachAnswer = null;
+      _coachError = null;
+      _coachDiagnostics = null;
+    });
+    try {
+      final response = await widget.pilot.humanGm('human_gm_ask', {
+        'game': game,
+        'revision': revision,
+        'question': question,
+      });
+      if (!current() ||
+          response == null ||
+          response['game'] != game ||
+          response['revision'] != revision) {
+        return;
+      }
+      if (response['answer'] case final String text) {
+        setState(() {
+          _coachAnswer = (text: text, source: response['source'] as String?);
+          _coachDiagnostics = response['coach_diagnostic'] as Map?;
+        });
+      }
+    } catch (e) {
+      if (current()) {
+        setState(() => _coachError = e is PlatformException ? e.message : '$e');
+      }
+    } finally {
+      if (current()) setState(() => _askingCoach = false);
+    }
+  }
+
+  String? _coachTiming() {
+    final diagnostic = _coachDiagnostics;
+    if (diagnostic == null) return null;
+    final status = switch (diagnostic['state']) {
+      'gemma_selected' => 'Gemma selected verified facts',
+      'timed_out' => 'Timed out; used verified fallback',
+      'model_unavailable' => 'Model unavailable; used verified fallback',
+      'rejected_output' => 'Model output rejected; used verified fallback',
+      'inference_failed' => 'Inference failed; used verified fallback',
+      'disabled' => 'Local model disabled',
+      _ => 'Used verified chess facts only',
+    };
+    const labels = {
+      'elapsed_ms': 'Total',
+      'queue_ms': 'Queue',
+      'worker_ms': 'Worker',
+      'init_ms': 'Cold load',
+      'decode_ms': 'Decode',
+    };
+    return [
+      status,
+      for (final entry in labels.entries)
+        if (diagnostic[entry.key] case final int ms when ms >= 0)
+          '${entry.value}: $ms ms',
+    ].join(' · ');
   }
 
   Future<void> _voice(String action, {String? text}) async {
@@ -428,11 +522,28 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
                     decoration: const InputDecoration(labelText: 'Ask Coach'),
                   ),
                   OutlinedButton(
-                    onPressed: _calling
-                        ? null
-                        : () => _call('ask', {'question': _question.text}),
-                    child: const Text('Ask Coach'),
+                    onPressed: _calling || _askingCoach ? null : _askCoach,
+                    child: Text(
+                      _askingCoach ? 'Checking this position…' : 'Ask Coach',
+                    ),
                   ),
+                  if (_coachAnswer case final answer?)
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                      ),
+                      title: SelectableText(answer.text),
+                      subtitle: answer.source == null
+                          ? null
+                          : Text(answer.source!),
+                    ),
+                  if (_coachError case final String message)
+                    Text(
+                      message,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
                   Wrap(
                     spacing: 8,
                     children: [
@@ -443,9 +554,9 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
                         ),
                       ),
                       TextButton(
-                        onPressed: _report == null
+                        onPressed: _coachAnswer == null
                             ? null
-                            : () => _voice('speak', text: _report),
+                            : () => _voice('speak', text: _coachAnswer!.text),
                         child: const Text('Read answer aloud'),
                       ),
                       TextButton(
@@ -463,6 +574,12 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
             ExpansionTile(
               title: const Text('Advanced Coach settings'),
               children: [
+                if (_localCoachBuild)
+                  if (_coachTiming() case final String timing)
+                    ListTile(
+                      title: const Text('Last Coach request'),
+                      subtitle: Text(timing),
+                    ),
                 if (_localCoachBuild)
                   TextButton(
                     onPressed: _importing ? null : () => _import(gemma: true),

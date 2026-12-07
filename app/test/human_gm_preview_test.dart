@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:chesspilot/android_platform.dart';
@@ -25,6 +26,7 @@ void main() {
     addTearDown(() => native.request({'command': 'close', 'session': session}));
     final requests = <Map<String, dynamic>>[];
     var active = false;
+    Completer<String>? pendingAnswer;
     messenger.setMockMethodCallHandler(AndroidPlatform.channel, (call) async {
       if (call.method == 'connect') {
         return jsonEncode({
@@ -41,7 +43,13 @@ void main() {
       if (args['command'] == 'human_gm_start') active = true;
       if (args['command'] == 'human_gm_stop') active = false;
       if (args['command'] == 'human_gm_ask') {
-        return jsonEncode({'answer': 'White is to move.'});
+        if (pendingAnswer case final reply?) return reply.future;
+        return jsonEncode({
+          'answer': 'White is to move.',
+          'source': 'Confirmed position and legal chess rules',
+          'game': args['game'],
+          'revision': args['revision'],
+        });
       }
       if ((args['command'] as String).startsWith('human_gm_')) {
         return jsonEncode({
@@ -88,12 +96,32 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Ask Coach'));
     await tester.pumpAndSettle();
     expect(find.text('White is to move.'), findsOneWidget);
+    expect(
+      find.text('Confirmed position and legal chess rules'),
+      findsOneWidget,
+    );
     final ask = requests.lastWhere((r) => r['command'] == 'human_gm_ask');
     expect(ask['game'], 2);
     expect(ask['revision'], 0);
-    await tester.tap(find.text('Stop Human GM'));
+    pendingAnswer = Completer<String>();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Ask Coach'));
+    await tester.pumpAndSettle();
+    expect(find.text('Checking this position…'), findsOneWidget);
+    final stop = find.widgetWithText(TextButton, 'Stop Human GM');
+    await tester.ensureVisible(stop);
+    expect(tester.widget<TextButton>(stop).onPressed, isNotNull);
+    await tester.tap(stop);
+    await tester.pumpAndSettle();
+    pendingAnswer.complete(
+      jsonEncode({
+        'answer': 'Stale answer must never appear.',
+        'game': 2,
+        'revision': 0,
+      }),
+    );
     await tester.pumpAndSettle();
     expect(find.text('White is to move.'), findsNothing);
+    expect(find.text('Stale answer must never appear.'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     pilot.dispose();

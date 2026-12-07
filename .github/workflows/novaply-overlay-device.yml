@@ -1,7 +1,7 @@
 name: NovaPly Bullet verified offline overlay
 on:
   push:
-    branches: [dot/novaply-overlay-device, novaply-bullet-gameplay]
+    branches: [dot/novaply-overlay-device, novaply-bullet-gameplay, dot/plynova-human-gm]
 
 permissions:
   contents: read
@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 45
     env:
       RUSTUP_TOOLCHAIN: 1.92.0
+      ORG_GRADLE_PROJECT_plynovaHumanGmPreview: ${{ github.ref_name == 'dot/plynova-human-gm' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5

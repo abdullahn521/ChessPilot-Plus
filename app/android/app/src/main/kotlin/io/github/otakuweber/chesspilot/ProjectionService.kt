@@ -41,6 +41,8 @@ class ProjectionService : Service() {
     private var reader: ImageReader? = null
     private var standbyReader: ImageReader? = null
     private var refreshCount = 0L
+    private var traceRequestAt = 0L // Debug capture-loop timing only.
+    private var traceEvents = 0
     private var awaitingRequestedImage = false // Capture handler only.
     private var epoch = 0L
     private var dimensions = Pair(0, 0)
@@ -60,6 +62,8 @@ class ProjectionService : Service() {
             try {
                 if (PlatformBridge.takeFrameRequest(epoch)) {
                     awaitingRequestedImage = true
+                    traceRequestAt = System.nanoTime()
+                    traceFrame("request taken", traceRequestAt)
                     // A detach and reattach to the same producer can coalesce in a single
                     // display traversal. Give the compositor a distinct output surface.
                     val target = checkNotNull(display)
@@ -67,6 +71,7 @@ class ProjectionService : Service() {
                     standbyReader = reader
                     reader = next
                     target.surface = next.surface
+                    traceFrame("output surface attached", System.nanoTime())
                     refreshCount++
                     if (refreshCount <= 3 || refreshCount % 64 == 0L) {
                         captureNote("refresh=$refreshCount previous_ts_ns=$lastImageTimestamp")
@@ -195,8 +200,13 @@ class ProjectionService : Service() {
 
     private fun captureLatestFrame(images: ImageReader) {
         if (closing.get()) return
-        val image = images.acquireLatestImage() ?: return
+        val image = images.acquireLatestImage()
+        if (image == null) {
+            if (awaitingRequestedImage) traceFrame("callback without buffer active=${images === reader}", System.nanoTime())
+            return
+        }
         image.use {
+            if (awaitingRequestedImage) traceFrame("buffer callback active=${images === reader} source_ns=${image.timestamp}", System.nanoTime())
             if (closing.get() || images !== reader || epoch != PilotRuntime.captureEpoch) return@use
             try {
                 forwardFrame(image)
@@ -220,6 +230,8 @@ class ProjectionService : Service() {
         if (scoped && !awaitingRequestedImage) {
             awaitingRequestedImage = PlatformBridge.takeFrameRequest(epoch)
             if (!awaitingRequestedImage) return
+            traceRequestAt = now
+            traceFrame("request taken by buffer callback", now)
         }
         val frameInterval = if (scoped) 16_000_000 else 100_000_000
         if (now - lastFrame < frameInterval) return
@@ -245,7 +257,14 @@ class ProjectionService : Service() {
         lastImageTimestamp = image.timestamp
         PlatformBridge.frame(epoch, plane.buffer.slice(), image.width, image.height, plane.rowStride,
             plane.pixelStride, age, image.timestamp)
+        if (awaitingRequestedImage) traceFrame("buffer forwarded source_ns=${image.timestamp}", System.nanoTime())
         awaitingRequestedImage = false
+    }
+
+    private fun traceFrame(event: String, now: Long) {
+        if (!BuildConfig.DEBUG || traceRequestAt == 0L || traceEvents >= 96) return
+        traceEvents++
+        android.util.Log.d("PlyNovaCapture", "epoch=$epoch request_age_ms=${(now - traceRequestAt) / 1_000_000} $event")
     }
 
     private fun captureNote(note: String) {

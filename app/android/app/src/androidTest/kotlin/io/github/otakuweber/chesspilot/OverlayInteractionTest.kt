@@ -8,15 +8,84 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import kotlin.math.roundToInt
 
 class OverlayInteractionTest {
+    @Test fun coachReusesTheExistingFloatingPanelThroughSwitchAndDrag() {
+        assumeTrue(BuildConfig.HUMAN_GM_PREVIEW)
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val automation = instrument.uiAutomation
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        val context = instrument.targetContext
+        context.getSharedPreferences("phone_controls", 0).edit().clear().commit()
+        val activity = instrument.startActivitySync(
+            Intent(context, RecognitionFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as RecognitionFixtureActivity
+        val large = mutableListOf<View>()
+        var floating: PhoneOverlay? = null
+        val windows = object : WindowManager by activity.windowManager {
+            override fun addView(view: View, params: ViewGroup.LayoutParams) {
+                activity.windowManager.addView(view, params)
+                large.add(view)
+            }
+        }
+        fun snapshot(): Rect {
+            var result = Rect()
+            instrument.runOnMainSync {
+                assertEquals("Exactly one Coach/Intelligence window plus controls", 2, large.size)
+                val pane = large.last()
+                val position = IntArray(2)
+                pane.getLocationOnScreen(position)
+                result = Rect(position[0], position[1], position[0] + pane.width, position[1] + pane.height)
+            }
+            return result
+        }
+        fun dp(n: Int) = (n * context.resources.displayMetrics.density).roundToInt()
+        try {
+            instrument.runOnMainSync {
+                floating = PhoneOverlay(activity, windows, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                    activity.window.decorView.windowToken).apply {
+                    update(JSONObject("""{"board":{"left":0,"top":1100,"size":500},"overlay_animations":false}"""))
+                }
+            }
+            tap(instrument, label(instrument, "Expand Live Coach"))
+            label(instrument, "Live Coach")
+            val initial = snapshot()
+            assertEquals(dp(228), initial.width())
+            assertEquals(dp(208), initial.height())
+            tap(instrument, label(instrument, "Switch between Coach and engine statistics"))
+            label(instrument, "Engine Intelligence")
+            assertEquals("Engine statistics must not move or resize the window", initial, snapshot())
+            tap(instrument, label(instrument, "Switch between Coach and engine statistics"))
+            label(instrument, "Live Coach")
+            assertEquals(initial, snapshot())
+            drag(instrument, label(instrument, "Collapse Live Coach"), dp(60))
+            instrument.waitForIdleSync()
+            val moved = snapshot()
+            assertEquals(initial.width(), moved.width())
+            assertEquals(initial.height(), moved.height())
+            assertTrue("The Coach should follow the moved floating controls", initial.top != moved.top)
+            photograph(instrument, "coach-window")
+            tap(instrument, label(instrument, "Collapse Live Coach"))
+            label(instrument, "Expand Live Coach")
+            assertTrue(find(instrument, "Live Coach", false) == null)
+        } finally {
+            instrument.runOnMainSync { floating?.close(); activity.finish() }
+        }
+    }
+
     @Test fun chevronRevealsAndClosesTheRealNativePanel() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val automation = instrument.uiAutomation
@@ -143,6 +212,16 @@ class OverlayInteractionTest {
                 bounds.exactCenterX(), bounds.exactCenterY(), 0)
             instrument.sendPointerSync(event)
             event.recycle()
+        }
+    }
+
+    private fun drag(instrument: Instrumentation, bounds: Rect, dy: Int) {
+        val now = SystemClock.uptimeMillis()
+        for ((action, delta) in listOf(MotionEvent.ACTION_DOWN to 0, MotionEvent.ACTION_MOVE to dy / 2,
+            MotionEvent.ACTION_MOVE to dy, MotionEvent.ACTION_UP to dy)) {
+            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action,
+                bounds.exactCenterX(), bounds.exactCenterY() + delta, 0)
+            try { instrument.sendPointerSync(event) } finally { event.recycle() }
         }
     }
 

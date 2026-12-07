@@ -534,6 +534,10 @@ impl Workbench {
         let mut state = lock(&self.state);
         check_identity(&state, args)?;
         let question = args["question"].as_str().ok_or("Enter a Coach question")?;
+        if is_maia_question(question) {
+            // A confirmed Maia decision has direct evidence and does not need a language model.
+            return Ok(json!({"use_deterministic":true}));
+        }
         let game = state.game;
         let position = state
             .position
@@ -565,16 +569,71 @@ impl Workbench {
             .filter(|(id, _)| args["id"].as_u64() == Some(*id))
             .ok_or("That Coach request is no longer current")?;
         state.local_coach_ticket = None;
-        let indexes = args["fact_json"]
-            .as_str()
-            .filter(|s| s.len() <= 80)
-            .unwrap_or("[]");
+        let report = &args["coach_diagnostic"];
+        let claimed = report["state"].as_str().unwrap_or("rejected_output");
+        // Provenance is meaningful only for a current ticket, a completed decode and
+        // a fresh native check of the exact fact IDs received from the worker.
+        let indexes = args["fact_json"].as_str().filter(|s| s.len() <= 80);
+        let count = state
+            .dialogue
+            .context(ticket)
+            .ok_or("The Coach position changed")?
+            .1
+            .len();
+        let selected = claimed == "selected"
+            && ["queue_ms", "worker_ms", "decode_ms", "elapsed_ms"]
+                .iter()
+                .all(|&key| valid_coach_duration(report, key).is_some())
+            && indexes
+                .and_then(|indexes| serde_json::from_str::<Vec<usize>>(indexes).ok())
+                .is_some_and(|ids| {
+                    !ids.is_empty()
+                        && ids.len() <= 4
+                        && ids
+                            .iter()
+                            .enumerate()
+                            .all(|(i, id)| *id < count && !ids[..i].contains(id))
+                });
+        let outcome = if selected {
+            "gemma_selected"
+        } else {
+            match claimed {
+                "timed_out" => "timed_out",
+                "model_unavailable" => "model_unavailable",
+                "inference_failed" => "inference_failed",
+                _ => "rejected_output",
+            }
+        };
+        let mut diagnostic = json!({"state":outcome});
+        for key in [
+            "queue_ms",
+            "worker_ms",
+            "decode_ms",
+            "elapsed_ms",
+            "init_ms",
+        ] {
+            if let Some(ms) = valid_coach_duration(report, key) {
+                diagnostic[key] = json!(ms);
+            }
+        }
         let answer = state
             .dialogue
-            .complete(ticket, indexes)
+            .complete(
+                ticket,
+                if selected {
+                    indexes.unwrap_or("[]")
+                } else {
+                    "[]"
+                },
+            )
             .ok_or("The Coach position changed")?;
+        let source = if selected {
+            "Gemma fact selection; confirmed position and verified chess facts"
+        } else {
+            "confirmed position; verified chess facts"
+        };
         Ok(
-            json!({"answer":answer,"source":"confirmed position; verified chess facts",
+            json!({"answer":answer,"source":source,"coach_diagnostic":diagnostic,
             "game":state.game,"revision":state.revision}),
         )
     }
@@ -584,13 +643,7 @@ impl Workbench {
         check_identity(&state, args)?;
         let question = args["question"].as_str().ok_or("Enter a Coach question")?;
         let game = state.game;
-        let request = question.trim().to_ascii_lowercase();
-        if request.len() <= 512
-            && request.contains("maia")
-            && (request.contains("why")
-                || request.contains("decision")
-                || request.contains("explain"))
-        {
+        if is_maia_question(question) {
             let reason = state
                 .maia_explanation
                 .as_ref()
@@ -598,7 +651,7 @@ impl Workbench {
             return Ok(json!({
                 "answer":reason.unwrap_or("There is no confirmed Maia decision to explain on this position. A pending suggestion is not a played move."),
                 "source":if reason.is_some() { "Maia-3 and verified board changes" } else { "confirmed ledger" },
-                "game":game,"revision":state.revision
+                "game":game,"revision":state.revision,"coach_diagnostic":{"state":"direct_evidence"}
             }));
         }
         let position = state
@@ -613,8 +666,14 @@ impl Workbench {
             .dialogue
             .complete(ticket, "[]")
             .ok_or("This Coach answer became stale")?;
+        let outcome = match args["coach_fallback"].as_str() {
+            Some("disabled") => "disabled",
+            Some("model_unavailable") => "model_unavailable",
+            _ => "deterministic",
+        };
         Ok(
-            json!({"answer":answer,"source":"confirmed position and legal chess rules","game":game,"revision":state.revision}),
+            json!({"answer":answer,"source":"confirmed position and legal chess rules",
+            "game":game,"revision":state.revision,"coach_diagnostic":{"state":outcome}}),
         )
     }
 
@@ -693,6 +752,21 @@ impl Workbench {
 
 /// Attribute the exact recorded choice, not a later analysis of a lookalike
 /// board or a guessed private intent. WDL describes the pre-move position.
+fn is_maia_question(question: &str) -> bool {
+    if question.len() > 512 {
+        return false;
+    }
+    let request = question.to_ascii_lowercase();
+    request.contains("maia")
+        && ["why", "decision", "explain"]
+            .iter()
+            .any(|word| request.contains(word))
+}
+
+fn valid_coach_duration(report: &Value, key: &str) -> Option<u64> {
+    report[key].as_u64().filter(|&ms| ms <= 300_000)
+}
+
 fn maia_explanation(
     game: u64,
     revision: u64,
@@ -866,6 +940,77 @@ mod tests {
                 &json!({"game":game,"revision":0,"id":pending["id"],"fact_json":"[1]"})
             )
             .is_err());
+    }
+
+    #[test]
+    fn gemma_provenance_requires_completed_decode_and_distinct_valid_facts() {
+        let w = Workbench::default();
+        let initial = w
+            .request(
+                "human_gm_start",
+                &json!({"disclosed":true,"review":true,"side":"white"}),
+            )
+            .unwrap();
+        let game = initial["game"].clone();
+        let prepare = || {
+            w.request(
+                "human_gm_coach_prepare",
+                &json!({
+                    "game":game,"revision":0,"question":"What can I do?"
+                }),
+            )
+            .unwrap()
+        };
+        let complete = |packet: &Value, facts: &str, report: Value| {
+            w.request("human_gm_coach_complete", &json!({
+            "game":game,"revision":0,"id":packet["id"],"fact_json":facts,"coach_diagnostic":report
+        }))
+        };
+        let timing = json!({"state":"selected","queue_ms":1,"worker_ms":30,"decode_ms":9,
+            "elapsed_ms":32,"init_ms":14,"private":"must not escape"});
+        let verified = prepare();
+        let reply = complete(&verified, "[1, 0]", timing.clone()).unwrap();
+        assert_eq!(reply["coach_diagnostic"]["state"], "gemma_selected");
+        assert_eq!(reply["coach_diagnostic"]["init_ms"], 14);
+        assert!(reply["coach_diagnostic"]["private"].is_null());
+        assert!(reply["answer"]
+            .as_str()
+            .unwrap()
+            .starts_with(verified["facts"][1].as_str().unwrap()));
+        assert!(complete(&verified, "[0]", timing.clone()).is_err());
+        for bad in ["[]", "[0,0]", "[999]", "[1] arbitrary text"] {
+            let reply = complete(&prepare(), bad, timing.clone()).unwrap();
+            assert_eq!(reply["coach_diagnostic"]["state"], "rejected_output");
+            assert!(!reply["source"].as_str().unwrap().contains("Gemma"));
+        }
+        let no_decode = complete(&prepare(), "[0]", json!({"state":"selected"})).unwrap();
+        assert_eq!(no_decode["coach_diagnostic"]["state"], "rejected_output");
+        let timeout = complete(
+            &prepare(),
+            "[0]",
+            json!({"state":"timed_out","elapsed_ms":1702}),
+        )
+        .unwrap();
+        assert_eq!(timeout["coach_diagnostic"]["state"], "timed_out");
+        let disabled = w
+            .request(
+                "human_gm_ask",
+                &json!({
+                    "game":game,"revision":0,"question":"What can I do?","coach_fallback":"disabled"
+                }),
+            )
+            .unwrap();
+        assert_eq!(disabled["coach_diagnostic"]["state"], "disabled");
+        let maia = w
+            .request(
+                "human_gm_coach_prepare",
+                &json!({
+                    "game":game,"revision":0,"question":"Why did Maia make that decision?"
+                }),
+            )
+            .unwrap();
+        assert_eq!(maia["use_deterministic"], true);
+        assert!(maia["id"].is_null());
     }
 
     #[test]

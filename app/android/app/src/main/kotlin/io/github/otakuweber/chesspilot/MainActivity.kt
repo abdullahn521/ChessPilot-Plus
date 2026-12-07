@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.Manifest
 import android.content.pm.PackageManager
@@ -23,24 +24,40 @@ class MainActivity : FlutterActivity() {
     private val coachMain = Handler(Looper.getMainLooper())
 
     private fun tryLocalCoach(request: JSONObject, result: MethodChannel.Result): Boolean {
+        fun fallback(reason: String): Boolean {
+            request.put("coach_fallback", reason)
+            return false
+        }
         if (!BuildConfig.HUMAN_GM_LOCAL_COACH ||
-            !CoachGuidancePreferences(applicationContext).conversation) return false
+            !CoachGuidancePreferences(applicationContext).conversation) return fallback("disabled")
         val provider = coachProvider ?: ConfiguredCoachBackend.create(applicationContext)
-            ?.also { coachProvider = it } ?: return false
+            ?.also { coachProvider = it } ?: return fallback("model_unavailable")
         val id = request.getLong("session")
         val position = EvidenceCoachProvider.Position(request.getLong("game"), request.getLong("revision"))
-        val raw = PilotRuntime.requestFor(id, "human_gm_coach_prepare", request) ?: return false
+        val raw = PilotRuntime.requestFor(id, "human_gm_coach_prepare", request)
+            ?: return fallback("model_unavailable")
         val packet = JSONObject(raw)
+        if (packet.optBoolean("use_deterministic")) return fallback("direct_evidence")
         val facts = packet.getJSONArray("facts")
         val history = packet.getJSONArray("history")
         val arguments = JSONObject().put("game", position.game).put("revision", position.revision)
             .put("id", packet.getLong("id"))
+        val submitted = SystemClock.elapsedRealtime()
         var delivered = false
-        fun complete(indexes: String) {
+        fun complete(outcome: String, answer: EvidenceCoachProvider.Result? = null) {
             if (delivered) return
             delivered = true
+            val diagnostic = JSONObject().put("state", outcome)
+                .put("elapsed_ms", SystemClock.elapsedRealtime() - submitted)
+            if (answer != null) {
+                diagnostic.put("queue_ms", answer.queueMs).put("worker_ms", answer.workerMs)
+                answer.inference?.let {
+                    diagnostic.put("init_ms", it.initMs).put("decode_ms", it.decodeMs)
+                }
+            }
+            val indexes = if (answer?.outcome == EvidenceCoachProvider.Outcome.SELECTED) answer.factJson() else "[]"
             runCatching { PilotRuntime.requestFor(id, "human_gm_coach_complete",
-                arguments.put("fact_json", indexes)) }
+                arguments.put("fact_json", indexes).put("coach_diagnostic", diagnostic)) }
                 .fold(result::success, { result.error("coach_stale", it.message, null) })
         }
         provider.bind(position)
@@ -52,11 +69,11 @@ class MainActivity : FlutterActivity() {
             },
         ) { answer ->
             coachMain.post {
-                if (provider.isCurrent(answer.ticket)) complete(answer.factJson())
+                if (provider.isCurrent(answer.ticket)) complete(answer.outcome.wire, answer)
             }
         }
-        if (ticket == null) complete("[]")
-        else coachMain.postDelayed({ complete("[]") }, 1_700)
+        if (ticket == null) complete("rejected_output")
+        else coachMain.postDelayed({ complete("timed_out") }, 1_700)
         return true
     }
     private var gmVoice: HumanGmVoice? = null
@@ -185,6 +202,9 @@ class MainActivity : FlutterActivity() {
                     "sessionRequest" -> {
                         val request = org.json.JSONObject(call.arguments as String)
                         val command = request.getString("command")
+                        check(command != "human_gm_coach_prepare" && command != "human_gm_coach_complete") {
+                            "Coach model transactions are internal"
+                        }
                         if (command in setOf("human_gm_start", "human_gm_confirm", "human_gm_stop")) {
                             clearVoice()
                             coachProvider?.bind(null)

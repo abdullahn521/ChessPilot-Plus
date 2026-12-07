@@ -6,6 +6,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Optional CPU-only LiteRT-LM 0.16.1 adapter. Wire only in an explicit Android
@@ -19,6 +20,8 @@ internal class LiteRtEvidenceCoachBackend(
     private val cacheDirectory: File,
 ) : EvidenceCoachProvider.Backend {
     private var engine: Engine? = null
+    private var inference: EvidenceCoachProvider.Inference? = null
+    override fun lastInference() = inference
     private var initializationFailed = false
 
     private fun load(): Engine {
@@ -44,8 +47,12 @@ internal class LiteRtEvidenceCoachBackend(
     }
 
     override fun select(prompt: String, cancelled: () -> Boolean): String {
+        inference = null
         if (cancelled()) return "[]"
+        val cold = engine == null
+        val loadStart = System.nanoTime()
         val active = engine ?: load()
+        val initMs = if (cold) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - loadStart) else null
         if (cancelled()) return "[]"
         // No previous model history, tools or thinking channels.
         val config = ConversationConfig(
@@ -55,7 +62,12 @@ internal class LiteRtEvidenceCoachBackend(
             maxOutputToken = 24,
         )
         return active.createConversation(config).use {
-            if (cancelled()) "[]" else it.sendMessage(prompt).toString()
+            if (cancelled()) return "[]"
+            val start = System.nanoTime()
+            val output = it.sendMessage(prompt).toString()
+            inference = EvidenceCoachProvider.Inference(initMs,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+            output
         }
     }
 

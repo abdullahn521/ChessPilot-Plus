@@ -56,7 +56,8 @@ class EvidenceCoachProviderTest {
                 release.countDown()
                 val reply = results.poll(3, SECONDS)!!
                 assertEquals(latest, reply.ticket)
-                assertEquals("[1]", reply.factJson())
+                assertEquals("[]", reply.factJson())
+                assertEquals(EvidenceCoachProvider.Outcome.UNAVAILABLE, reply.outcome)
                 assertTrue(provider.isCurrent(reply.ticket))
                 assertNull(results.poll())
             } finally { release.countDown() }
@@ -75,6 +76,43 @@ class EvidenceCoachProviderTest {
             assertTrue(provider.isCurrent(second))
             provider.bind(null)
             assertFalse(provider.isCurrent(second))
+        }
+    }
+
+    @Test fun completedDecodeIsSeparateFromFallbackAndTimingsAreBoundedToTheTurn() {
+        val results = LinkedBlockingQueue<EvidenceCoachProvider.Result>()
+        val backend = object : EvidenceCoachProvider.Backend {
+            private var last: EvidenceCoachProvider.Inference? = null
+            override fun lastInference() = last
+            override fun select(prompt: String, cancelled: () -> Boolean): String {
+                last = null
+                if (prompt.contains("missing")) return "[]"
+                if (prompt.contains("throw")) error("Backend failed")
+                if (prompt.contains("timeout")) {
+                    while (!cancelled()) Thread.sleep(5)
+                    return "[0]"
+                }
+                last = EvidenceCoachProvider.Inference(initMs = 21L, decodeMs = 5L)
+                return if (prompt.contains("bad")) "[20]" else "[1]"
+            }
+        }
+        EvidenceCoachProvider(backend).use { provider ->
+            provider.bind(one)
+            fun ask(question: String, budgetMs: Long = 1500): EvidenceCoachProvider.Result {
+                provider.ask(one, question, facts, emptyList(), budgetMs) { results.add(it) }!!
+                return results.poll(3, SECONDS)!!
+            }
+            val accepted = ask("valid")
+            assertEquals(EvidenceCoachProvider.Outcome.SELECTED, accepted.outcome)
+            assertEquals(listOf(1), accepted.facts)
+            assertEquals(EvidenceCoachProvider.Inference(21L, 5L), accepted.inference)
+            assertTrue(accepted.queueMs >= 0 && accepted.workerMs >= 0)
+            assertEquals(EvidenceCoachProvider.Outcome.REJECTED, ask("bad").outcome)
+            assertEquals(EvidenceCoachProvider.Outcome.UNAVAILABLE, ask("missing").outcome)
+            assertEquals(EvidenceCoachProvider.Outcome.FAILED, ask("throw").outcome)
+            val timeout = ask("timeout", 100L)
+            assertEquals(EvidenceCoachProvider.Outcome.TIMEOUT, timeout.outcome)
+            assertNull(timeout.facts)
         }
     }
 

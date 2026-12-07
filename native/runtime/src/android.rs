@@ -730,12 +730,11 @@ impl AndroidCapture {
                     };
                     let frame = frame.clone();
                     drop(s);
-                    let image = RgbFrame::new(
-                        frame.image.width(),
-                        frame.image.height(),
-                        frame.image.pixels().to_vec(),
-                    )?;
-                    let mut captured = CapturedFrame::new(image, 0, 0);
+                    // Frame RGB bytes are immutable and shared; do not copy the display
+                    // again after delivery. Overlay masking is copy-on-write.
+                    let mut captured = CapturedFrame::new(frame.image.clone(), 0, 0);
+                    log::debug!(target:"capture", "sample source_age_ms={} wait_ms={} seq={}",
+                        frame.at.elapsed().as_millis(), started.elapsed().as_millis(), identity.sequence);
                     captured.captured_at = frame.at;
                     captured.identity = Some(identity);
                     captured.source_timestamp = frame.source_timestamp;

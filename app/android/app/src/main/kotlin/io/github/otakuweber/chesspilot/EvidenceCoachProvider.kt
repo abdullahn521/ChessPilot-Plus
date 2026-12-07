@@ -19,13 +19,23 @@ internal class EvidenceCoachProvider(private val backend: Backend) : Closeable {
     data class Position(val game: Long, val revision: Long)
     data class Turn(val question: String, val verifiedAnswer: String)
     class Ticket internal constructor(val position: Position, val sequence: Long)
-    data class Result(val ticket: Ticket, val facts: List<Int>?) {
+    enum class Outcome(val wire: String) {
+        SELECTED("selected"), REJECTED("rejected_output"), TIMEOUT("timed_out"),
+        UNAVAILABLE("model_unavailable"), FAILED("inference_failed"),
+    }
+    /** Per-turn checked durations, with no model name, paths, prompts or generated text. */
+    data class Inference(val initMs: Long?, val decodeMs: Long)
+    data class Result(
+        val ticket: Ticket, val facts: List<Int>?, val outcome: Outcome,
+        val queueMs: Long, val workerMs: Long, val inference: Inference?,
+    ) {
         fun factJson(): String = facts?.joinToString(",", "[", "]") ?: "[]"
     }
 
     /** Invoked on the one provider worker, not an engine, UI or capture thread. */
     fun interface Backend : Closeable {
         fun select(prompt: String, cancelled: () -> Boolean): String
+        fun lastInference(): Inference? = null
         override fun close() {}
     }
 
@@ -74,10 +84,22 @@ internal class EvidenceCoachProvider(private val backend: Backend) : Closeable {
             fun cancelled(): Boolean = work.cancelled.get() || Thread.currentThread().isInterrupted ||
                 System.nanoTime() - work.start >= budgetNs
             val future = FutureTask<Unit> {
-                val ids = if (cancelled()) null else runCatching {
-                    selection(backend.select(prompt, ::cancelled), factCount)
-                }.getOrNull()
-                if (isCurrent(work.ticket)) deliver(Result(work.ticket, ids.takeUnless { cancelled() }))
+                val started = System.nanoTime()
+                val raw = if (cancelled()) null else runCatching { backend.select(prompt, ::cancelled) }
+                val inference = if (raw == null) null else runCatching { backend.lastInference() }.getOrNull()
+                val ids = raw?.getOrNull()?.let { selection(it, factCount) }
+                val outcome = when {
+                    cancelled() -> Outcome.TIMEOUT
+                    raw?.isFailure == true -> Outcome.FAILED
+                    inference == null -> Outcome.UNAVAILABLE
+                    ids == null -> Outcome.REJECTED
+                    else -> Outcome.SELECTED
+                }
+                if (isCurrent(work.ticket)) {
+                    deliver(Result(work.ticket, ids.takeIf { outcome == Outcome.SELECTED },
+                        outcome, TimeUnit.NANOSECONDS.toMillis(started - work.start),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), inference))
+                }
             }
             work.future = future
             worker.execute(future)

@@ -24,6 +24,23 @@ game/position and request and formats the answer; timeout and invalid indices
 use the deterministic answer. Existing external-board Coach keeps its scoped
 guided controls, not a live free-text or network connection.
 
+The ARM64 preview workflow now separately compiles the optional dependency
+with an all-zero build-only digest, checks for `liblitertlm_jni.so` and checks
+that no private model is present. No build-only APK is uploaded or installable
+as a qualified candidate. A real test still needs the licensed official model
+and its independent SHA-256; public file metadata hides that digest.
+
+In an authorized private build, open **Coach conversation** in Human GM.
+Send a new question and then a follow-up. The completed answer shows whether
+Gemma selected verified facts, or the chess rules provided the answer instead.
+Under **Advanced Coach settings → Last Coach request**, record the outcome,
+total, queue, worker and decode times, plus initialization time if supplied.
+Ask once after restarting the process and then again warm. A timeout or
+fallback is not real successful inference. Record it separately. The timings
+do not contain the prompt, model path, private weights, or fact content.
+Repeat with a question pending and tap **Stop Human GM**; no stale answer should
+appear and the stop action must not wait for the model.
+
 Component API compilation and host behavior are not a real Gemma session.
 Actual privately provisioned inference, cold/warm timing, startup, RAM, battery,
 thermal behavior, rendering and voice acceptance on the Samsung Galaxy S24+

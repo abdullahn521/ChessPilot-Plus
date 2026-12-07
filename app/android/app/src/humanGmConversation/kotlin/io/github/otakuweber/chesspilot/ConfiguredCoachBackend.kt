@@ -19,6 +19,7 @@ internal object ConfiguredCoachBackend {
                 }
                 return backend.select(prompt, cancelled)
             }
+            override fun lastInference() = local?.lastInference()
             override fun close() { local?.close(); local = null }
         })
     }

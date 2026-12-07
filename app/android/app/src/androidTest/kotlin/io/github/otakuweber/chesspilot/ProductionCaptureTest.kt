@@ -40,7 +40,7 @@ class ProductionCaptureTest {
             await("Offline fixture did not return") { find(automation.rootInActiveWindow, "Offline practice board") != null }
             PilotRuntime.command("configure", JSONObject().put("auto_recognition", false))
             instrument.runOnMainSync { activity.requestProjection() }
-            click(automation, "Start")
+            MediaProjectionConsent.grant(automation, activity)
             await("MediaProjection service did not attach") { PilotRuntime.captureEpoch != 0L }
             PilotRuntime.command("initialize_capture", resources)
             await("Native board detector did not load") { snapshot().optBoolean("capture_ready") }

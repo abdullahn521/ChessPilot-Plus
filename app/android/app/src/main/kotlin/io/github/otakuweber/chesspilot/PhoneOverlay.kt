@@ -98,6 +98,11 @@ internal class PhoneOverlay(
         }
     }
     private fun dp(value: Int) = (value * service.resources.displayMetrics.density).roundToInt()
+    private fun panelArrowDescription(expanded: Boolean): String {
+        val action = if (expanded) "Collapse" else "Expand"
+        val panelName = if (BuildConfig.HUMAN_GM_PREVIEW) "Live Coach" else "PlyNova Intelligence"
+        return "$action $panelName"
+    }
     @Suppress("DEPRECATION")
     private fun usable(): Rect {
         val size = if (Build.VERSION.SDK_INT >= 30) windows.maximumWindowMetrics.bounds else {
@@ -238,7 +243,7 @@ internal class PhoneOverlay(
             }
         }
         presentation.update(state)
-        expand?.contentDescription = "Collapse PlyNova Intelligence"
+        expand?.contentDescription = panelArrowDescription(true)
         animateRotation(expand, 180f)
         feedback(view, 180)
     }
@@ -253,7 +258,7 @@ internal class PhoneOverlay(
         panelMeasured = false
         if (inlinePanel) root.removeView(view) else windows.removeViewImmediate(view)
         inlinePanel = false
-        expand?.contentDescription = "Expand PlyNova Intelligence"
+        expand?.contentDescription = panelArrowDescription(false)
         animateRotation(expand, 0f)
         root.post { publishBounds() }
     }
@@ -466,7 +471,7 @@ internal class PhoneOverlay(
                 true
             }
         }
-        val chevron = icon(R.drawable.pn_chevron, "Expand PlyNova Intelligence") {}
+        val chevron = icon(R.drawable.pn_chevron, panelArrowDescription(false)) {}
         draggable(chevron) { showPerformance() }
         expand = chevron
         play = icon(R.drawable.pn_play, "Play next move") {

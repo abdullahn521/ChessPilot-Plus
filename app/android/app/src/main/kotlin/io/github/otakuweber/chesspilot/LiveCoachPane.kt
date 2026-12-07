@@ -1,9 +1,11 @@
 package io.github.otakuweber.chesspilot
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -112,7 +114,7 @@ internal class LiveCoachPane(
         })
         settings.addView(toggle("Automatic commentary", preferences.commentary) {
             preferences.commentary = it
-            status.visibility = if (it || manualQuestion) View.VISIBLE else View.GONE
+            updateCommentaryVisibility()
         })
         settings.addView(toggle("Guided coach questions", preferences.conversation) {
             preferences.conversation = it
@@ -122,8 +124,6 @@ internal class LiveCoachPane(
             preferences.voice = it
             if (!it) voice?.interrupt()
         })
-        diagram.visibility = View.GONE
-        if (allowGuidance) body.addView(diagram, LinearLayout.LayoutParams(-1, -2))
         optional.addView(alternate)
         optional.addView(grade)
         optional.visibility = View.GONE
@@ -132,6 +132,8 @@ internal class LiveCoachPane(
         tools.addView(settings)
         body.addView(toolsToggle)
         body.addView(tools)
+        diagram.visibility = View.GONE
+        if (allowGuidance) body.addView(diagram, LinearLayout.LayoutParams(-1, -2))
         updateQuestionVisibility(false)
     }
 
@@ -204,9 +206,20 @@ internal class LiveCoachPane(
         this.text = text
         textSize = 12f
         isAllCaps = false
-        minHeight = (48 * resources.displayMetrics.density).toInt()
+        minHeight = dp(48)
+        background = RippleDrawable(ColorStateList.valueOf(0x446E59A3), GradientDrawable().apply {
+            setColor(0xFF252031.toInt())
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), 0xFF514364.toInt())
+        }, null)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) }
         setTextColor(0xFFE4DFF0.toInt())
         setOnClickListener { click() }
+    }
+
+    private fun updateCommentaryVisibility() {
+        status.visibility = if ((preferences.commentary || manualQuestion) && status.text.isNotBlank())
+            View.VISIBLE else View.GONE
     }
 
     private fun toggle(label: String, selected: Boolean, changed: (Boolean) -> Unit) =
@@ -396,14 +409,13 @@ internal class LiveCoachPane(
             activity,
             assessment?.value("text")?.takeIf { warningMove == null },
         ).distinct().joinToString("\n")
-        status.visibility = if (preferences.commentary || manualQuestion) View.VISIBLE else View.GONE
         status.text = explanation
+        updateCommentaryVisibility()
         reported = if (fen != null && orientation != null) Guidance(
             fen, orientation,
             guidance?.value("best")?.takeIf { bestMove != null },
             guidance?.value("warning")?.takeIf { warningMove != null },
         ) else null
-        renderGuidance(reported)
         spoken = listOfNotNull(bestMove?.let { "Stockfish recommends ${it.piece} from ${it.from} to ${it.to}." }, warningMove?.let { "Avoid moving ${it.piece} from ${it.from} to ${it.to}." }, explanation).joinToString(" ")
         val line = pick?.optJSONArray("line")
         val continuation = line?.let { (0 until it.length()).joinToString(", then ") { i -> it.optString(i) } }.orEmpty()
@@ -413,8 +425,9 @@ internal class LiveCoachPane(
                 append("\n")
             }
             if (topic == "why" && continuation.isNotBlank()) append("Analysed line: $continuation\n")
-            append("Last confirmed board · advice only")
+            if (bestMove != null || warningMove != null) append("Stockfish advice · not a played move")
         }
+        renderGuidance(reported)
         candidates = response.optJSONArray("legal") ?: JSONArray()
         optional.visibility = if (preferences.conversation && topic == "candidate" && candidates.length() > 0) View.VISIBLE else View.GONE
         alternate.text = if (candidate == null) "Check first legal move" else "Check next legal move"
@@ -433,9 +446,10 @@ internal class LiveCoachPane(
         if (!allowGuidance || data == null || (best == null && warning == null)) {
             diagram.clear()
             diagram.visibility = View.GONE
-            return
+        } else {
+            diagram.visibility = if (diagram.render(data.fen, data.orientation, best, warning)) View.VISIBLE else View.GONE
         }
-        diagram.visibility = if (diagram.render(data.fen, data.orientation, best, warning)) View.VISIBLE else View.GONE
+        detail.visibility = if (detail.text.isNotBlank()) View.VISIBLE else View.GONE
     }
 
     private fun speak(key: String) {
@@ -483,7 +497,9 @@ internal class LiveCoachPane(
         clearDiagram()
         move.text = "Waiting for a verified position"
         status.text = ""
+        status.visibility = View.GONE
         detail.text = ""
+        detail.visibility = View.GONE
         optional.visibility = View.GONE
         updateQuestionVisibility(false)
         main.removeCallbacks(refresh)

@@ -26,14 +26,21 @@ impl OnnxPredictor {
 }
 impl Predictor for OnnxPredictor {
     fn predict(&mut self, frame: &RgbFrame) -> Result<Vec<Detection>, String> {
+        let started = std::time::Instant::now();
         let (data, transform) = preprocess_image(frame)?;
         let tensor = Tensor::from_array(([1usize, 3, 640, 640], data.into_boxed_slice()))
             .map_err(|e| e.to_string())?;
         let inputs = ort::inputs![tensor].map_err(|e| e.to_string())?;
+        let preprocessed = started.elapsed();
+        let inferring = std::time::Instant::now();
         let outputs = self.session.run(inputs).map_err(|e| e.to_string())?;
+        let inference = inferring.elapsed();
         let (shape, rows) = outputs[0]
             .try_extract_raw_tensor::<f32>()
             .map_err(|e| e.to_string())?;
-        decode_boxes(rows, shape, transform)
+        let decoded = decode_boxes(rows, shape, transform)?;
+        log::debug!(target:"vision", "predict width={} height={} preprocessing_ms={} inference_ms={} total_ms={}",
+            frame.width(), frame.height(), preprocessed.as_millis(), inference.as_millis(), started.elapsed().as_millis());
+        Ok(decoded)
     }
 }
