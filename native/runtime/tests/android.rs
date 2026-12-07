@@ -122,6 +122,28 @@ fn rgba_strides_and_bounds_are_checked_before_reading() {
     }
 }
 #[test]
+fn contiguous_rgba_respects_row_padding_and_last_row_capacity() {
+    for width in [1, 2, 15, 16, 17, 1080] {
+        let height = 3;
+        for padding in [0, 7, 32] {
+            let row = width * 4 + padding;
+            let bytes: Vec<u8> = (0..row * (height - 1) + width * 4)
+                .map(|i| (13 * i + i / 31) as u8)
+                .collect();
+            let mut expected = Vec::new();
+            for y in 0..height {
+                for x in 0..width {
+                    let start = y * row + x * 4;
+                    expected.extend_from_slice(&bytes[start..start + 3]);
+                }
+            }
+            let frame = rgba_frame(&bytes, width, height, row, 4).unwrap();
+            assert_eq!(frame.pixels(), expected);
+            assert!(rgba_frame(&bytes[..bytes.len() - 1], width, height, row, 4).is_err());
+        }
+    }
+}
+#[test]
 fn one_drag_waits_for_its_exact_completion_callback() {
     let (bridge, epoch) = ready();
     let (_, mut input) = bridge.open().unwrap();

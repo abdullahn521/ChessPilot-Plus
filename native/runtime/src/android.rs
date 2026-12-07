@@ -87,11 +87,20 @@ pub fn rgba_frame(
     if row_stride < row || bytes.len() < required {
         return Err("Truncated Android RGBA buffer".into());
     }
-    let mut rgb = Vec::with_capacity(count * 3);
+    let mut rgb = vec![0; count * 3];
     for y in 0..height {
-        for x in 0..width {
-            let i = y * row_stride + x * pixel_stride;
-            rgb.extend_from_slice(&bytes[i..i + 3]);
+        let start = y * row_stride;
+        let input = &bytes[start..start + row];
+        let output = &mut rgb[y * width * 3..(y + 1) * width * 3];
+        if pixel_stride == 4 {
+            for (src, dst) in input.chunks_exact(4).zip(output.chunks_exact_mut(3)) {
+                dst.copy_from_slice(&src[..3]);
+            }
+        } else {
+            for (x, dst) in output.chunks_exact_mut(3).enumerate() {
+                let i = x * pixel_stride;
+                dst.copy_from_slice(&input[i..i + 3]);
+            }
         }
     }
     RgbFrame::new(width, height, rgb)

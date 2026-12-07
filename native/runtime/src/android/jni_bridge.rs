@@ -155,6 +155,8 @@ pub extern "system" fn Java_io_github_otakuweber_chesspilot_PlatformBridge_frame
             row_stride as usize,
             pixel_stride as usize,
         )?;
+        log::debug!(target:"capture", "rgba_conversion_ms={} source_ts_ns={} size={}x{}",
+            received.elapsed().as_millis(), source_timestamp, width, height);
         bridge().record_frame(
             epoch as u64,
             image,
