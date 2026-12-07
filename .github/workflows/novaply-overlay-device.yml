@@ -71,3 +71,27 @@ jobs:
           name: novaply-offline-overlay-evidence-${{ matrix.cores }}-cores-${{ matrix.recording }}
           path: plynova-evidence/
           if-no-files-found: warn
+      - name: Preserve the light evidence before the paired standard run
+        if: ${{ always() && matrix.recording == 'light' }}
+        run: |
+          if test -d plynova-evidence; then
+            mv plynova-evidence plynova-light-evidence
+          fi
+      - name: Repeat standard recording on the light job's host
+        if: ${{ always() && matrix.recording == 'light' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          avd-name: plynova-paired-standard
+          cores: 2
+          disable-animations: false
+          script: PLYNOVA_EVIDENCE_RECORDING=standard bash tool/test_droidfish_overlay.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && matrix.recording == 'light' }}
+        with:
+          name: novaply-offline-overlay-evidence-2-cores-paired-standard
+          path: plynova-evidence/
+          if-no-files-found: warn
