@@ -10,6 +10,12 @@ jobs:
   emulator:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Retain the constrained baseline. The four-core profile is a diagnostic
+        # comparison on preview only, not a replacement release gate.
+        cores: ${{ fromJSON(github.ref_name == 'dot/plynova-human-gm' && '[2,4]' || '[2]') }}
     env:
       RUSTUP_TOOLCHAIN: 1.92.0
       ORG_GRADLE_PROJECT_plynovaHumanGmPreview: ${{ github.ref_name == 'dot/plynova-human-gm' && 'true' || 'false' }}
@@ -55,11 +61,12 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          cores: ${{ matrix.cores }}
           disable-animations: false
           script: bash tool/test_droidfish_overlay.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: novaply-offline-overlay-evidence
+          name: novaply-offline-overlay-evidence-${{ matrix.cores }}-cores
           path: plynova-evidence/
           if-no-files-found: warn
