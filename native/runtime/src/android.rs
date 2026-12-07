@@ -185,6 +185,15 @@ impl Bridge {
         }
     }
 
+    #[cfg(feature = "human-gm-preview")]
+    pub(crate) fn live_coach_capture(&self) -> Option<(u64, u64, u64)> {
+        let s = self.state.lock().ok()?;
+        Self::check(&s, s.epoch).ok()?;
+        // Use the same signed, full-screen, default-display target already
+        // verified by Android. This does not grant access or dispatch actions.
+        (s.approved_board && s.frame.is_some()).then_some((s.epoch, s.overlay_revision, s.board_scope))
+    }
+
     pub fn capture_identity(&self) -> Option<(u64, u64)> {
         let s = self.state.lock().ok()?;
         Self::check(&s, s.epoch).ok()?;

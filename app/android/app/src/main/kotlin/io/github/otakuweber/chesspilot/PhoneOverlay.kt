@@ -205,7 +205,13 @@ internal class PhoneOverlay(
         val compactHeight = dp(118)
         val full = boardBounds()?.let { panelLocation(width, regularHeight) }
         val compact = full ?: panelLocation(width, compactHeight)
-        val presentation = OverlayIntelligence(service, full == null, ::closePanel, ::toggle)
+        val presentation = OverlayIntelligence(service, full == null, ::closePanel, ::toggle,
+            if (BuildConfig.HUMAN_GM_PREVIEW) ({ query ->
+                PilotRuntime.sessionId()?.let { sessionId ->
+                    PilotRuntime.commandFor(sessionId, "human_gm_live_coach", query)
+                }
+            }) else null
+        )
         val view = presentation.view.apply { background = glass(14) }
         intelligence = presentation
         panel = view
@@ -240,6 +246,7 @@ internal class PhoneOverlay(
         val view = panel ?: return
         layoutPending = true
         panel = null
+        intelligence?.closeCoach()
         intelligence = null
         panelParams = null
         panelMeasured = false

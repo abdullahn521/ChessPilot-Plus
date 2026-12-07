@@ -37,13 +37,18 @@ object PilotRuntime {
 
     @Synchronized internal fun commandFor(id: Long, name: String, values: JSONObject = JSONObject()): JSONObject? {
         if (closing || session != id) return null
+        if (name == "human_gm_live_coach") {
+            check(BuildConfig.HUMAN_GM_PREVIEW) { "Live Coach is unavailable" }
+            values.put("stockfish_path", initialization.getString("engine_path"))
+            values.put("stockfish_directory", initialization.getString("engine_working_directory"))
+        }
         return command(name, values)
     }
 
     @Synchronized internal fun requestFor(id: Long, name: String, values: JSONObject): String? {
         if (closing || session != id) return null
         check(name !in setOf("open", "close", "authorize_game", "auto_scan", "capture_lost",
-            "configure_diagnostics", "overlay_surfaces")) { "Android owns this session action" }
+            "configure_diagnostics", "overlay_surfaces", "human_gm_live_coach")) { "Android owns this session action" }
         if (name.startsWith("human_gm_")) {
             check(BuildConfig.HUMAN_GM_PREVIEW) { "Human GM preview is not enabled" }
             if (name == "human_gm_start") {

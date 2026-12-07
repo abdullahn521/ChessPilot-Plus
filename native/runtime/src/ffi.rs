@@ -113,6 +113,10 @@ pub fn request(value: Value) -> Result<Value, String> {
         .get(&id)
         .cloned()
         .ok_or("Session is closed or unknown")?;
+    #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+    if command == "human_gm_live_coach" {
+        return session.live_coach(&value);
+    }
     if command.starts_with("human_gm_") {
         #[cfg(feature = "human-gm-preview")]
         return session.human_gm.request(command, &value);

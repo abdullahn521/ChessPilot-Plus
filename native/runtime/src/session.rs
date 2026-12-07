@@ -41,6 +41,8 @@ struct State {
     engine_fallback: Option<String>,
     search_sequence: u64,
     search_identity: Option<(u64, String)>,
+    #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+    live_coach_anchor: Option<(u64, u64)>,
     search_phase: Option<&'static str>,
     search_published: Option<std::time::Instant>,
     startup_ms: Option<u64>,
@@ -92,6 +94,8 @@ impl Default for State {
             engine_fallback: None,
             search_sequence: 0,
             search_identity: None,
+            #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+            live_coach_anchor: None,
             search_phase: None,
             search_published: None,
             startup_ms: None,
@@ -137,6 +141,8 @@ pub struct Session {
     practice: crate::practice::Practice,
     #[cfg(feature = "human-gm-preview")]
     pub(crate) human_gm: crate::human_gm::workbench::Workbench,
+    #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+    live_coach_grade: Mutex<Option<crate::human_gm::live::grading::GradeJob>>,
     vision: Mutex<Option<BoardReader<OnnxPredictor>>>,
     cancelled: AtomicBool,
     closed: AtomicBool,
@@ -158,6 +164,8 @@ impl Default for Session {
             practice: crate::practice::Practice::default(),
             #[cfg(feature = "human-gm-preview")]
             human_gm: crate::human_gm::workbench::Workbench::default(),
+            #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+            live_coach_grade: Mutex::new(None),
             vision: Mutex::new(None),
             cancelled: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -387,6 +395,11 @@ fn confirm(state: &mut State, position: KnownPosition) -> Result<(), String> {
     state.recognition.outcome = Outcome::Confirmed;
     state.recognition.status = Some("Board position confirmed".into());
     state.turn_confirmed = true;
+    #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+    {
+        state.live_coach_anchor = crate::android::bridge().live_coach_capture()
+            .map(|(epoch, _, scope)| (epoch, scope));
+    }
     state.input_in_flight = false;
     Ok(())
 }
@@ -625,6 +638,14 @@ impl Session {
         if let (Value::Object(values), Value::Object(extra)) = (&mut value, extra) {
             values.extend(extra);
         }
+        #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+        {
+            if s.capture_ready && s.authorized_game && s.history_valid && s.turn_confirmed && !s.new_game_hint && !s.input_in_flight {
+                value["live_coach_scope"] = json!(crate::android::bridge().live_coach_capture()
+                    .filter(|&(epoch, _, scope)| s.live_coach_anchor == Some((epoch, scope)))
+                    .map(|(_, _, scope)| scope));
+            }
+        }
         if let Some(storage) = &self.storage {
             value["storage_status"] = json!(storage.status());
         }
@@ -634,6 +655,64 @@ impl Session {
         }
         value
     }
+    #[cfg(all(target_os = "android", feature = "human-gm-preview"))]
+    pub(crate) fn live_coach(&self, args: &Value) -> Result<Value, String> {
+        let mut grade = lock(&self.live_coach_grade);
+        if args["cancel_grade"] == true {
+            *grade = None;
+            return Ok(json!({}));
+        }
+        let target = match crate::android::bridge().live_coach_capture() {
+            Some(target) => target,
+            None => {
+                *grade = None;
+                return Err("Coach is unavailable outside the verified practice board".into());
+            }
+        };
+        let generation = self.generation.load(Ordering::Acquire);
+        let fen = args["fen"].as_str().ok_or("No confirmed board")?;
+        if args["epoch"].as_u64() != Some(target.0) || args["revision"].as_u64() != Some(target.1)
+            || args["scope"].as_u64() != Some(target.2) || args["generation"].as_u64() != Some(generation) {
+            *grade = None;
+            return Err("Coach position changed".into());
+        }
+        let verified = |s: &State| s.authorized_game && s.capture_ready && s.history_valid
+            && s.turn_confirmed && !s.new_game_hint && !s.input_in_flight && s.game.last_fen == fen
+            && s.live_coach_anchor == Some((target.0, target.2));
+        let (analysis, idle) = {
+            let s = lock(&self.state);
+            if !verified(&s) {
+                *grade = None;
+                return Err("Waiting for a confirmed practice position".into());
+            }
+            (crate::human_gm::live::scoped_analysis(
+                fen, generation, s.search_identity.as_ref(), s.search_phase, s.analysis.as_ref()
+            ).cloned(), !s.auto_mode && !s.busy)
+        };
+        let topic = args["topic"].as_str().unwrap_or("overview");
+        let candidate = args["candidate"].as_str();
+        let mut answer = crate::human_gm::live::response(fen, analysis.as_ref(), candidate, topic)?;
+        let key = candidate.filter(|_| idle && topic == "candidate")
+            .and_then(|text| text.parse().ok()).map(|mv| crate::human_gm::live::grading::GradeKey {
+                capture:target,generation,fen:fen.into(),candidate:mv,
+            });
+        if grade.as_ref().is_some_and(|running| Some(&running.key) != key.as_ref()) { *grade = None; }
+        if args["start_grade"] == true && grade.is_none() {
+            let key = key.ok_or("Pause Auto and choose a move before grading it")?;
+            let binary = args["stockfish_path"].as_str().ok_or("Stockfish is unavailable")?;
+            let directory = args["stockfish_directory"].as_str().ok_or("Stockfish is unavailable")?;
+            *grade = Some(crate::human_gm::live::grading::GradeJob::start(key, binary.into(), directory.into())?);
+        }
+        answer["can_grade"] = json!(idle && topic == "candidate" && candidate.is_some());
+        if let Some(job) = grade.as_ref() { answer["grade"] = job.status(); }
+        if crate::android::bridge().live_coach_capture() != Some(target)
+            || self.generation.load(Ordering::Acquire) != generation || !verified(&lock(&self.state)) {
+            *grade = None;
+            return Err("Coach position changed".into());
+        }
+        Ok(answer)
+    }
+
     pub fn configure(&self, args: &Value) -> Result<(), String> {
         let mut s = lock(&self.state);
         if self.closed.load(Ordering::Acquire) {

@@ -13,12 +13,16 @@ import kotlin.math.roundToInt
 
 internal class OverlayIntelligence(
     private val context: Context, private val compact: Boolean, close: () -> Unit, minimise: () -> Unit,
+    coachRequest: ((JSONObject) -> JSONObject?)? = null,
 ) {
     val view = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(px(8), px(3), px(8), px(2))
     }
     private var page = 0
+    private val coach = coachRequest?.let { LiveCoachPane(context, it) }
+    private var showingCoach = coach != null
+    private var metricsAdvance: TextView? = null
     private var snapshot = JSONObject()
     private val identity = line(10f, 0xFFC7B6F8.toInt())
     private val title = line(13f, Color.WHITE).apply {
@@ -31,16 +35,23 @@ internal class OverlayIntelligence(
         val toolbar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         title.setOnLongClickListener { minimise(); true }
         toolbar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        if (compact) {
-            toolbar.addView(action("›", "Next intelligence page") {
-                page = (page + 1) % 3
+        if (coach != null) {
+            toolbar.addView(action("◈", "Switch between Coach and engine statistics") {
+                showingCoach = !showingCoach
                 update(snapshot)
             })
+        }
+        if (compact) {
+            metricsAdvance = action("›", "Next intelligence page") {
+                page = (page + 1) % 3
+                update(snapshot)
+            }.also { toolbar.addView(it) }
         }
         toolbar.addView(action("×", "Close PlyNova Intelligence", close))
         view.addView(toolbar)
         view.addView(identity)
         for (detail in details) view.addView(detail)
+        coach?.let { view.addView(it.view, LinearLayout.LayoutParams(-1, 0, 1f)) }
     }
 
     private fun px(dp: Int) = (context.resources.displayMetrics.density * dp).roundToInt()
@@ -65,6 +76,17 @@ internal class OverlayIntelligence(
 
     fun update(next: JSONObject) {
         snapshot = next
+        fun visibility(show: Boolean) = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        coach?.setShowing(showingCoach)
+        coach?.view?.visibility = visibility(showingCoach)
+        title.text = if (showingCoach) "Live Coach" else "PlyNova Intelligence"
+        identity.visibility = visibility(!showingCoach)
+        metricsAdvance?.visibility = visibility(!showingCoach)
+        for (detail in details) detail.visibility = visibility(!showingCoach)
+        if (showingCoach) {
+            coach?.update(next)
+            return
+        }
         val search = next.optJSONObject("search_identity")
         val analysis = next.optJSONObject("analysis").takeIf { search != null }
         val metrics = analysis?.optJSONObject("metrics")
@@ -121,6 +143,8 @@ internal class OverlayIntelligence(
         val start = if (compact) page * details.size else 0
         for ((index, detail) in details.withIndex()) detail.setLine(value[start + index])
     }
+
+    fun closeCoach() { coach?.close() }
 
     private fun TextView.setLine(value: String) {
         if (text != value) {

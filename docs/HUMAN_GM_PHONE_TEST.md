@@ -24,3 +24,8 @@ Screen sharing and consecutive overlay moves are the distinct recognition releas
 - any failure's exact build, phone build, last successful move, and the visible error. Use the existing **Share logs** control if appropriate. Remove account names or unrelated board content from shares.
 
 The match ledger is a separate preview, not production overlay automation. Do not transfer any of its passing checks to the overlay or report rendering/battery/thermal figures until measured on the actual device.
+
+
+### Live Coach arrow
+
+In the same verified practice target, open the existing arrow. The preview should show **Live Coach** and a plain-English description of the last confirmed position. When a current Stockfish search exists, the suggested move must be explicitly labelled and must not appear in confirmed moves until it was actually played. Scroll to **Show tactics**, **Why this move?**, **Check another move**, and **Read this aloud**. Switch to the existing engine statistics using the diamond button. On board changes, input in flight, closing the panel, leaving the verified target or stopping capture, old suggestions and speech must clear. No feature should auto-submit a test move. With Auto paused, use **Check another move → Check first legal move → Grade this move**. Verify that an exact grade or a clear “not enough evidence” message appears. Close the panel or change position during grading; the old grade must not appear.
