@@ -5,7 +5,7 @@ This source checkpoint is not a release. Do not replace or uninstall your existi
 ## Test without model files
 
 1. Open **Engine → Human GM**, accept the disclosure, and choose **Review a position without Maia**. In move history enter `e2e4 e7e5`. White should be to move.
-2. Ask **What was the last move?** and **What should White look at now?** Confirm that the response uses the current position. Enter and confirm `g1f3` and ask again. The answer must use the latest position.
+2. Ask **What was the last move?** and **What should White look at now?** Confirm that the response uses the current position. Enter and confirm `g1f3` and ask again. The answer must use the latest position. Tap **Grade confirmed move with Stockfish** in review. A grade must show the source, exact search depth, and both legal lines, or explicitly say that Stockfish did not produce enough evidence. No result is better than a guessed grade.
 3. Enter an illegal or duplicate move, such as `g1f3` again. It must not advance the confirmed move history. Press **Stop Human GM** and start a fresh review. Old answers and pending choices must be gone; Standard Chess settings must be unchanged.
 4. Open the knight-fork Recovery Challenge. Confirm `d5f6` and inspect the explanation. In the second challenge, test `e1e8`. An alternative legal try may receive a hint but must not be called illegal. Practice attempts must not change the normal game ledger.
 5. Tap **Read answer aloud**, then **Stop voice**. Tap **Dictate question** explicitly and review the draft; it must not automatically submit. If Android has no on-device service or voice, report the actual error and keep using text. Check with larger text and in landscape.

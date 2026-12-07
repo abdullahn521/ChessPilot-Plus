@@ -26,7 +26,7 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
   bool _listening = false;
   bool _commentaryEnabled = true;
   bool get _active => _state['turn'] is String;
-  bool get _working => _state['loading'] == true || _state['busy'] == true;
+  bool get _working => _state['loading'] == true || _state['busy'] == true || _state['assessment_busy'] == true;
 
   @override
   void initState() {
@@ -236,6 +236,22 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
               'Turn: ${_state['turn']} · $check · ${_state['board_status']}',
             ),
             if (_state['terminal'] == true) const Text('Match ended.'),
+            if (_state['review'] == true && challenge == null) ...[
+              OutlinedButton(
+                onPressed: blocked || (_state['revision'] as int? ?? 0) == 0
+                    ? null : () => _call('assess'),
+                child: Text(_state['assessment_busy'] == true
+                    ? 'Stockfish is checking the exact move…' : 'Grade confirmed move with Stockfish'),
+              ),
+              if (_state['assessment_status'] case final String assessmentStatus)
+                Text(assessmentStatus),
+              if (_state['assessment'] case final Map assessment) ...[
+                Text('${assessment['label']} · ${assessment['source']} · depth ${assessment['depth']}'),
+                Text('${assessment['description']}'),
+                SelectableText('Best line: ${(assessment['best_line'] as List).join(' ')}\n'
+                    'Played line: ${(assessment['played_line'] as List).join(' ')}'),
+              ],
+            ],
             if (challenge != null)
               SelectableText('Starting FEN: ${_state['starting_fen']}'),
             if (_state['history'] case final List history)

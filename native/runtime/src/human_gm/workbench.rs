@@ -12,7 +12,10 @@ use chess::{ChessMove, Color, MoveGen};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
     time::{Duration, Instant},
 };
 
@@ -50,6 +53,11 @@ struct State {
     review: bool,
     dialogue: super::dialogue::CoachDialogue,
     commentary: Option<String>,
+    previous: Option<LocalPosition>,
+    assessment: Option<Value>,
+    assessment_busy: bool,
+    assessment_status: Option<String>,
+    coach_cancel: Arc<AtomicBool>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -59,6 +67,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Workbench {
     pub(crate) fn stop(&self) {
         let mut state = lock(&self.state);
+        state.coach_cancel.store(true, Ordering::Release);
         let game = state.game.wrapping_add(1);
         *state = State {
             game,
@@ -74,6 +83,7 @@ impl Workbench {
             "human_gm_suggest" => self.suggest(args)?,
             "human_gm_confirm" => self.confirm(args)?,
             "human_gm_ask" => return self.ask(args),
+            "human_gm_assess" => self.assess(args)?,
             "human_gm_challenge_attempt" => return self.challenge_attempt(args),
             _ => return Err("Unknown Human GM command".into()),
         }
@@ -123,6 +133,7 @@ impl Workbench {
         if state.loading || state.busy {
             return Err("Stop the current engine job before starting another".into());
         }
+        state.coach_cancel.store(true, Ordering::Release);
         let game = state.game.wrapping_add(1);
         let mut dialogue = super::dialogue::CoachDialogue::default();
         dialogue.bind_grounded(game, &position, None, None, challenge);
@@ -324,7 +335,13 @@ impl Workbench {
             }
             s.revision = s.revision.wrapping_add(1);
             s.prepared = 0;
+            s.coach_cancel.store(true, Ordering::Release);
+            s.coach_cancel = Arc::new(AtomicBool::new(false));
+            s.assessment = None;
+            s.assessment_status = None;
+            s.assessment_busy = false;
             let previous = s.position.replace(next.clone());
+            s.previous = previous.clone();
             let current_game = s.game;
             s.commentary = previous
                 .as_ref()
@@ -373,6 +390,92 @@ impl Workbench {
                     s.sparring = Some(sparring);
                 }
             });
+        Ok(())
+    }
+
+    fn assess(&self, args: &Value) -> Result<(), String> {
+        let binary = path_arg(args, "stockfish_path", true)?;
+        let directory = path_arg(args, "stockfish_directory", true)?;
+        let (game, revision, root, next, played, cancelled) = {
+            let mut s = lock(&self.state);
+            check_identity(&s, args)?;
+            if !s.review || s.assessment_busy {
+                return Err("Stockfish move grading is available only in the review ledger".into());
+            }
+            let next = s.position.clone().ok_or("No current position")?;
+            let root = s.previous.clone().ok_or("Confirm a move in review first")?;
+            let played = *next
+                .history()
+                .last()
+                .ok_or("Confirm a move in review first")?;
+            s.assessment = None;
+            s.assessment_status = None;
+            s.assessment_busy = true;
+            (
+                s.game,
+                s.revision,
+                root,
+                next,
+                played,
+                s.coach_cancel.clone(),
+            )
+        };
+        let state = self.state.clone();
+        let worker = std::thread::Builder::new()
+            .name("human-gm-review".into())
+            .spawn(move || {
+                let mut command = std::process::Command::new(binary);
+                command.current_dir(directory);
+                let result = crate::engine::review_exact_pair(command, &root, played, &cancelled)
+                    .and_then(|(depth, best, chosen)| {
+                        super::coach::assess_move(
+                            game,
+                            &root,
+                            played,
+                            &super::coach::ObjectiveEvidence {
+                                session_id: game,
+                                root: &root,
+                                completed_depth: depth,
+                                exact_scores: true,
+                                best_score: best.0,
+                                played_score: chosen.0,
+                                best_line: &best.1,
+                                played_line: &chosen.1,
+                            },
+                        )
+                        .map(|assessment| (assessment, depth, best, chosen))
+                        .map_err(|e| std::io::Error::other(format!("{e:?}")))
+                    });
+                let mut s = lock(&state);
+                if s.game != game || s.revision != revision || cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                s.assessment_busy = false;
+                match result {
+                    Ok((assessment, depth, best, chosen)) => {
+                        let format_score = |score| match score {
+                            crate::engine::Score::Centipawns(cp) => json!({"centipawns":cp}),
+                            crate::engine::Score::Mate(mate) => json!({"mate":mate}),
+                        };
+                        s.assessment = Some(json!({"label":format!("{:?}",assessment.quality),
+                        "description":assessment.text,"loss_cp":assessment.loss_cp,"depth":depth,
+                        "best_line":best.1.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                        "played_line":chosen.1.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                        "best_score":format_score(best.0),"played_score":format_score(chosen.0),
+                        "source":"Stockfish, prior side-to-move perspective"}));
+                        s.dialogue
+                            .bind_grounded(game, &next, Some(&root), Some(&assessment), None);
+                    }
+                    Err(e) => s.assessment_status = Some(format!("No verified move grade: {e}")),
+                }
+            });
+        if worker.is_err() {
+            let mut s = lock(&self.state);
+            if s.game == game && s.revision == revision {
+                s.assessment_busy = false;
+            }
+            return Err("Stockfish review worker could not start".into());
+        }
         Ok(())
     }
 
@@ -428,7 +531,7 @@ impl Workbench {
             "history":p.map(|p|p.history().iter().map(ToString::to_string).collect::<Vec<_>>()),
             "starting_fen":p.map(LocalPosition::starting_fen),
             "model":s.variant.map(assets::Variant::filename), "loading":s.loading,"busy":s.busy,
-            "commentary":s.commentary,"suggested":s.suggested, "error":s.last_error, "prepared":s.prepared,
+            "commentary":s.commentary,"assessment":s.assessment,"assessment_busy":s.assessment_busy,"assessment_status":s.assessment_status,"suggested":s.suggested, "error":s.last_error, "prepared":s.prepared,
             "prediction_hits":s.hits,"prediction_misses":s.misses,"review":s.review,
             "challenge":s.challenge.map(|c|c.id),"challenges":recovery::CHALLENGES.iter().map(|c|
                 json!({"id":c.id,"title":c.title,"fen":c.fen,"disadvantage":c.disadvantage})).collect::<Vec<_>>(),

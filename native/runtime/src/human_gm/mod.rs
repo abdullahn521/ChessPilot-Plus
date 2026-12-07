@@ -1,5 +1,6 @@
 //! Isolated Maia-3 decision engine for disclosed sparring, not overlay input.
 mod assets;
+#[cfg(any(test, feature = "human-gm-preview"))]
 pub(crate) mod workbench;
 pub(crate) mod dialogue;
 pub(crate) mod coach;

@@ -116,3 +116,47 @@ fn real_maia_suggestion_can_be_confirmed_then_followed_by_legal_reply() {
     assert_eq!(s["turn"], "white");
     request(json!({"command":"close","session":id})).unwrap();
 }
+
+#[test]
+#[ignore = "requires a local Stockfish executable"]
+fn stockfish_review_grades_confirmed_mate_through_ffi() {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+    let bin = std::env::var("HGM_TEST_STOCKFISH").expect("Stockfish binary");
+    let cwd = Path::new(&bin).parent().unwrap();
+    let opened = request(json!({"command":"open"})).unwrap();
+    let id = &opened["session"];
+    let start = request(
+        json!({"command":"human_gm_start","session":id,"disclosed":true,"review":true,
+        "side":"white","fen":"6k1/5ppp/1q6/8/8/8/8/K3R3 w - - 0 1"}),
+    )
+    .unwrap();
+    let game = &start["game"];
+    request(
+        json!({"command":"human_gm_confirm","session":id,"game":game,"revision":0,"uci":"e1e8"}),
+    )
+    .unwrap();
+    let mut report = request(
+        json!({"command":"human_gm_assess","session":id,"game":game,"revision":1,
+        "stockfish_path":bin,"stockfish_directory":cwd}),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(14);
+    while report["assessment_busy"] == true && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(15));
+        report = request(json!({"command":"human_gm_status","session":id})).unwrap();
+    }
+    assert_eq!(
+        report["assessment"]["label"], "Best",
+        "{}",
+        report["assessment_status"]
+    );
+    assert_eq!(report["assessment"]["played_score"]["mate"], 1);
+    let answer = request(
+        json!({"command":"human_gm_ask","session":id,"game":game,"revision":1,
+        "question":"Was my last move a mistake?"}),
+    )
+    .unwrap();
+    assert!(answer["answer"].as_str().unwrap().contains("Stockfish"));
+    request(json!({"command":"close","session":id})).unwrap();
+}

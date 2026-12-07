@@ -1102,3 +1102,80 @@ fn timeout() -> io::Error {
 fn interrupted() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "Analysis cancelled")
 }
+
+/// Exact same-root Stockfish evidence for the disclosed Human GM review tool.
+/// A separate short-lived UCI process cannot change Standard Chess or Maia.
+#[cfg(any(test, feature = "human-gm-preview"))]
+pub(crate) fn review_exact_pair(
+    command: Command,
+    root: &crate::local_bullet::LocalPosition,
+    played: chess::ChessMove,
+    cancelled: &AtomicBool,
+) -> io::Result<(u32, (Score, Vec<chess::ChessMove>), (Score, Vec<chess::ChessMove>))> {
+    use std::fmt::Write as _;
+    if !root.is_legal(played) { return Err(invalid("Reviewed move is not legal")); }
+    let count = chess::MoveGen::new_legal(root.board()).len();
+    let mut engine = EngineService::new(command, vec![], Timeouts {
+        handshake: Duration::from_secs(3), search: Duration::from_secs(8), stop: Duration::from_secs(1),
+    })?;
+    engine.tune_analysis(1, 24, count as u32, cancelled)?;
+    engine.initialize(cancelled)?;
+    if !engine.identity.as_ref().is_some_and(|name| name.to_ascii_lowercase().contains("stockfish")) {
+        return Err(invalid("The objective review engine did not identify itself as Stockfish"));
+    }
+    let process = engine.process.as_mut().expect("initialized");
+    let mut position = format!("position fen {}", root.starting_fen());
+    if !root.history().is_empty() {
+        position.push_str(" moves");
+        for mv in root.history() { let _ = write!(position, " {mv}"); }
+    }
+    process.send(&position)?;
+    process.send("go depth 12")?;
+    let deadline = Instant::now() + engine.timeouts.search;
+    let mut depth_twelve: Vec<Option<(Score, Vec<chess::ChessMove>)>> = vec![None; count];
+    loop {
+        let line = process.receive_cancellable(deadline, cancelled)?;
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.first() == Some(&"bestmove") {
+            let best = depth_twelve.first().and_then(Clone::clone).ok_or_else(|| invalid("No exact depth-12 best line"))?;
+            if best.1.first().map(ToString::to_string).as_deref() != parts.get(1).copied() {
+                return Err(invalid("Stockfish best move does not match the completed iteration"));
+            }
+            if depth_twelve.iter().any(Option::is_none) {
+                return Err(invalid("Stockfish did not finish every legal candidate at depth 12"));
+            }
+            let chosen = depth_twelve.into_iter().flatten().find(|(_,pv)| pv.first() == Some(&played))
+                .ok_or_else(||invalid("No exact depth-12 line for the reviewed move"))?;
+            return Ok((12, best, chosen));
+        }
+        if let Some((index, score, pv)) = exact_review_line(&parts, count) {
+            depth_twelve[index] = Some((score, pv));
+        }
+    }
+}
+
+#[cfg(any(test, feature = "human-gm-preview"))]
+fn exact_review_line(parts: &[&str], count: usize) -> Option<(usize, Score, Vec<chess::ChessMove>)> {
+    if parts.first() != Some(&"info") || parts.get(1) == Some(&"string")
+        || field::<u32>(parts, "depth")? != 12
+        || parts.iter().any(|v| matches!(*v, "lowerbound" | "upperbound" | "bound")) {
+        return None;
+    }
+    let index = field::<usize>(parts, "multipv").unwrap_or(1).checked_sub(1)?;
+    if index >= count { return None; }
+    let start = parts.iter().position(|v| *v == "pv")? + 1;
+    let pv: Vec<chess::ChessMove> = parts.get(start..)?.iter().take(12)
+        .map(|v| v.parse()).collect::<Result<_,_>>().ok()?;
+    (!pv.is_empty()).then_some((index, parse_score(parts)?, pv))
+}
+
+#[cfg(all(test, feature = "human-gm-preview"))]
+#[test]
+fn objective_review_accepts_only_exact_completed_depth() {
+    let parse = |line: &str| exact_review_line(&line.split_whitespace().collect::<Vec<_>>(), 2);
+    assert!(parse("info depth 12 multipv 2 score cp 12 pv e2e4 e7e5").is_some());
+    assert!(parse("info depth 12 multipv 2 score cp 12 lowerbound pv e2e4").is_none());
+    assert!(parse("info depth 11 multipv 2 score cp 12 pv e2e4").is_none());
+    assert!(parse("info depth 12 multipv 3 score cp 12 pv e2e4").is_none());
+    assert!(parse("info depth 12 multipv 2 score cp 12 pv whatever").is_none());
+}

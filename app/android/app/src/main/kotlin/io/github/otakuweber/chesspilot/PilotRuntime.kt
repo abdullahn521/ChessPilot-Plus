@@ -51,6 +51,11 @@ object PilotRuntime {
                 values.put("model_directory", initialization.getString("human_gm_directory"))
                 values.put("runtime_path", initialization.getString("runtime_path"))
             }
+            if (name == "human_gm_assess") {
+                check(captureEpoch == 0L) { "End screen sharing before reviewing moves" }
+                values.put("stockfish_path", initialization.getString("engine_path"))
+                values.put("stockfish_directory", initialization.getString("engine_working_directory"))
+            }
         }
         return action(name, values).toString()
     }
