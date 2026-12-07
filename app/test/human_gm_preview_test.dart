@@ -34,8 +34,7 @@ void main() {
       }
       if (call.method == 'status') return <String, dynamic>{};
       if (call.method != 'sessionRequest') return null;
-      final args =
-          jsonDecode(call.arguments as String) as Map<String, dynamic>;
+      final args = jsonDecode(call.arguments as String) as Map<String, dynamic>;
       requests.add(args);
       if (args['command'] == 'human_gm_start') active = true;
       if (args['command'] == 'human_gm_stop') active = false;
@@ -54,7 +53,9 @@ void main() {
       }
       return jsonEncode({'session': 5, 'state': state});
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(AndroidPlatform.channel, null));
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(AndroidPlatform.channel, null),
+    );
     final pilot = PilotController(android: AndroidPlatform())
       ..initialize(initializeEngine: false);
     await tester.pumpWidget(ChessPilotApp(controller: pilot));
@@ -63,14 +64,23 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Human GM'));
     await tester.pumpAndSettle();
-    final review = find.widgetWithText(OutlinedButton, 'Review a position without Maia');
+    final review = find.widgetWithText(
+      OutlinedButton,
+      'Review a position without Maia',
+    );
     expect(tester.widget<OutlinedButton>(review).onPressed, isNull);
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pumpAndSettle();
     await tester.tap(review);
     await tester.pumpAndSettle();
-    expect(requests.lastWhere((r) => r['command'] == 'human_gm_start')['disclosed'], true);
-    await tester.enterText(find.widgetWithText(TextField, 'Ask Coach'), 'Whose turn?');
+    expect(
+      requests.lastWhere((r) => r['command'] == 'human_gm_start')['disclosed'],
+      true,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Ask Coach'),
+      'Whose turn?',
+    );
     await tester.tap(find.widgetWithText(OutlinedButton, 'Ask Coach'));
     await tester.pumpAndSettle();
     expect(find.text('White is to move.'), findsOneWidget);

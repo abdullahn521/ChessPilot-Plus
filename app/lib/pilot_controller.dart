@@ -153,14 +153,22 @@ class PilotController extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>?> humanGm(
-    String name, [Map<String, dynamic> values = const {}]
-  ) async {
+    String name, [
+    Map<String, dynamic> values = const {},
+  ]) async {
     final session = _session;
     final platform = android;
-    if (session == null || platform == null || _disposed ||
-        !hasHumanGmPreview || !name.startsWith('human_gm_')) return null;
+    if (session == null ||
+        platform == null ||
+        _disposed ||
+        !hasHumanGmPreview ||
+        !name.startsWith('human_gm_')) {
+      return null;
+    }
     final result = await platform.request({
-      ...values, 'command': name, 'session': session,
+      ...values,
+      'command': name,
+      'session': session,
     });
     return _session == session && !_disposed ? result : null;
   }

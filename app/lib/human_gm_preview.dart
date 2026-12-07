@@ -26,7 +26,10 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
   bool _listening = false;
   bool _commentaryEnabled = true;
   bool get _active => _state['turn'] is String;
-  bool get _working => _state['loading'] == true || _state['busy'] == true || _state['assessment_busy'] == true;
+  bool get _working =>
+      _state['loading'] == true ||
+      _state['busy'] == true ||
+      _state['assessment_busy'] == true;
 
   @override
   void initState() {
@@ -66,8 +69,9 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
       setState(() {
         if (response['available'] == true) {
           if (response['game'] != _state['game'] ||
-              response['revision'] != _state['revision'])
+              response['revision'] != _state['revision']) {
             _report = null;
+          }
           _state = response;
         } else if (response['result'] case final Map attempt) {
           _report = (attempt['explanation'] ?? attempt['hint']).toString();
@@ -76,8 +80,9 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
         }
       });
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = e is PlatformException ? e.message : '$e');
+      }
     } finally {
       if (mounted) {
         setState(() => _calling = false);
@@ -98,14 +103,16 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
         jsonEncode({
           'action': action,
           'identity': '${_state['game']}:${_state['revision']}',
-          if (text != null) 'text': text,
+          'text': ?text,
         }),
       );
-      if (action == 'listen' && mounted && answer != null)
+      if (action == 'listen' && mounted && answer != null) {
         _question.text = answer;
+      }
     } catch (e) {
-      if (mounted && action != 'close')
+      if (mounted && action != 'close') {
         setState(() => _error = e is PlatformException ? e.message : '$e');
+      }
     } finally {
       if (action == 'listen' && mounted) setState(() => _listening = false);
     }
@@ -117,11 +124,13 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
       final filename = await AndroidPlatform.channel.invokeMethod<String>(
         'humanGmImport',
       );
-      if (mounted && filename != null)
+      if (mounted && filename != null) {
         setState(() => _report = 'Verified and imported $filename.');
+      }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = e is PlatformException ? e.message : '$e');
+      }
     } finally {
       if (mounted) setState(() => _importing = false);
     }
@@ -132,7 +141,7 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
       'disclosed': _disclosed,
       'review': review,
       'side': _side,
-      if (challenge != null) 'challenge': challenge,
+      'challenge': ?challenge,
       if (challenge == null && _fen.text.trim().isNotEmpty)
         'fen': _fen.text.trim(),
       if (challenge == null && _history.text.trim().isNotEmpty)
@@ -239,17 +248,26 @@ class _HumanGmPreviewState extends State<_HumanGmPreview> {
             if (_state['review'] == true && challenge == null) ...[
               OutlinedButton(
                 onPressed: blocked || (_state['revision'] as int? ?? 0) == 0
-                    ? null : () => _call('assess'),
-                child: Text(_state['assessment_busy'] == true
-                    ? 'Stockfish is checking the exact move…' : 'Grade confirmed move with Stockfish'),
+                    ? null
+                    : () => _call('assess'),
+                child: Text(
+                  _state['assessment_busy'] == true
+                      ? 'Stockfish is checking the exact move…'
+                      : 'Grade confirmed move with Stockfish',
+                ),
               ),
-              if (_state['assessment_status'] case final String assessmentStatus)
+              if (_state['assessment_status']
+                  case final String assessmentStatus)
                 Text(assessmentStatus),
               if (_state['assessment'] case final Map assessment) ...[
-                Text('${assessment['label']} · ${assessment['source']} · depth ${assessment['depth']}'),
+                Text(
+                  '${assessment['label']} · ${assessment['source']} · depth ${assessment['depth']}',
+                ),
                 Text('${assessment['description']}'),
-                SelectableText('Best line: ${(assessment['best_line'] as List).join(' ')}\n'
-                    'Played line: ${(assessment['played_line'] as List).join(' ')}'),
+                SelectableText(
+                  'Best line: ${(assessment['best_line'] as List).join(' ')}\n'
+                  'Played line: ${(assessment['played_line'] as List).join(' ')}',
+                ),
               ],
             ],
             if (challenge != null)
