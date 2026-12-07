@@ -1,6 +1,7 @@
 package io.github.otakuweber.chesspilot
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
@@ -16,7 +17,6 @@ import kotlin.math.roundToInt
 internal class OverlayIntelligence(
     private val context: Context, private val compact: Boolean, close: () -> Unit, minimise: () -> Unit,
     coachRequest: ((JSONObject) -> JSONObject?)? = null,
-    coachGuidance: Boolean = true,
     coachInitiallyEnabled: Boolean = false,
     onCoachEnabledChange: (Boolean) -> Unit = {},
 ) {
@@ -25,7 +25,7 @@ internal class OverlayIntelligence(
         setPadding(px(8), px(3), px(8), px(2))
     }
     private var page = 0
-    private val coach = coachRequest?.let { LiveCoachPane(context, it, coachGuidance) }
+    private val coach = coachRequest?.let { LiveCoachPane(context, it) }
     private var showingCoach = coach != null
     private var coachEnabled = coachInitiallyEnabled
     private val coachSwitch = coach?.let {
@@ -33,6 +33,15 @@ internal class OverlayIntelligence(
             text = "Live Coach"
             textSize = 12f
             setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(0xFFE4D7FF.toInt(), 0xFFB6ACC5.toInt()),
+            )
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(0xFF8763C7.toInt(), 0xFF463D52.toInt()),
+            )
             isSingleLine = true
             minHeight = px(48)
             isChecked = coachEnabled

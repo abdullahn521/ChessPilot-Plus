@@ -217,7 +217,6 @@ internal class PhoneOverlay(
                     PilotRuntime.commandFor(sessionId, "human_gm_live_coach", query)
                 }
             }) else null,
-            coachGuidance = compact != null && boardBounds() != null,
             coachInitiallyEnabled = coachEnabled,
             onCoachEnabledChange = { coachEnabled = it },
         )

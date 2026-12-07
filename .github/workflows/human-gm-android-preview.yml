@@ -19,6 +19,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: 1.92.0
       ORG_GRADLE_PROJECT_plynovaHumanGmPreview: 'true'
+      ORG_GRADLE_PROJECT_plynovaTextCoachPreview: 'true'
       CHESSPILOT_LIBRARY_PATH: ${{ github.workspace }}/native/target/debug/deps/libchesspilot_runtime.so
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +55,7 @@ jobs:
           cd ../..
           apk=app/build/app/outputs/flutter-apk/app-debug.apk
           tools="$ANDROID_HOME/build-tools/36.0.0"
-          "${tools}/aapt" dump badging "$apk" | grep -E "^package: name='io\.github\.abdullahn521\.chesspilotplus\.humangmpreview'"
+          "${tools}/aapt" dump badging "$apk" | grep -E "^package: name='io\.github\.abdullahn521\.chesspilotplus\.coachpreview'"
           "${tools}/apksigner" verify --print-certs "$apk"
           sha256sum "$apk"
           unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/libchesspilot_runtime.so$'
@@ -62,6 +63,52 @@ jobs:
             echo "Private model must not be bundled"
             exit 1
           fi
+      - name: Verify and seal the separately installable Coach APK
+        run: |
+          set -euo pipefail
+          apk=app/build/app/outputs/flutter-apk/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "${tools}/zipalign" -c -P 16 4 "$apk"
+          mkdir -p coach-preview-delivery
+          cat > "$RUNNER_TEMP/coach-recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUXDhfCVgF0XB6hrD4/AWjvtiwTzkwDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweUGx5Tm92YSBDb2FjaCBQcmV2aWV3IERlbGl2ZXJ5MB4X
+          DTI2MTIwNzIzMjk1NFoXDTI2MTIxMDIzMjk1NFowKTEnMCUGA1UEAwweUGx5Tm92
+          YSBDb2FjaCBQcmV2aWV3IERlbGl2ZXJ5MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEA0MQBFA7A2s15dl70R2an05KnppsGzMV1QeZnift2CgORng6T1xrl
+          vaGKvE/uwG+FJBlhP7hctUn8rFXoXUwC/cjNEP1Q9V5kRbugMLcvfHoYY/YZOz0N
+          AvjR29RX/SJ4/qsERf2gML/zcMb+Ct4VGlJH9jiNJW9c+u2Ru4EuVWoWuab438XH
+          gg0qEu27q8CpoXt6ySPuwEYdRU3FFpqOZyHiT07agYdWRJ5y8EZwrtUGTbt6zRbU
+          /2PTgdb+KjMMe3VmK6zdXtFjE0qwdFlBQyrYbYlS0pvvLApHzxWlJ14H4pUlST6W
+          HgJ4XX53FQSuU/ShqSUdb9tYGQ5Y3itge2oijvuBk7LK5cmSLc5Y93vkJ36WQNld
+          HOQiB29IplQ2VBZVlMf7167RG2pQ6xwbbp0ZVdSk/pR1t5bLwjRsqg8QTZ5NMDps
+          RGsoIgzf7L9ddRN/e3z0PUJkKhTEiAafLGk1VfJNCGU6Y+sKopG3LWtH/RtAsnFn
+          laMwZBMqsYLfAgMBAAGjUzBRMB0GA1UdDgQWBBQJEDZ07r54N1CURKKKHI1iekA7
+          vjAfBgNVHSMEGDAWgBQJEDZ07r54N1CURKKKHI1iekA7vjAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQC24TDdNF+MVUyE1Anu51DgTo3vRFbaNkuQ
+          LOI8zXy0E4htbVCZ407hv8K5d6TdEDW747ImXlOFDHogsM4sxS3vm0tg6kulEsV9
+          yIwB/oBfSgT66fPu4I8bBLeXYdRWaSWNzWBWHZtx8lgW/Dgky0JX8FvYZnM0lgLA
+          FghVLPyU2pUk8mHu8Ds05OGEC9ZuJXA1rpN7HrrImbh5Z+LU1bht/YT7WKIxzscO
+          dz/xl17Xf/8DUCvN72JfdV/CPkENz2CduATfpBcfGZRqh8EEp8F/2a4dvPcNdB/t
+          SidULxFpgHT+gC1aQFjwa8+SpZDID5afSMN8bwPFXydQqD/cdjTYB3otn8ExtJYv
+          8pY9nFwPnnGI3KGN2mpmVACVIFPHSk0XzACr/QSICJTp3+qWDfvOzn92dWdY95oD
+          O2a/k91xA4H4eCt0Ea3AaCJ05bt2zCG12clkOIbiiPG9Qa1fERlQmXCoUlFA7U/0
+          MrCzWgq+uHp4uSw3xgFjCVs6fV2Lrlw=
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$apk" -out coach-preview-delivery/PlyNova-Live-Coach-arm64.apk.cms "$RUNNER_TEMP/coach-recipient.pem"
+          sha256sum "$apk" | awk '{print $1}' > coach-preview-delivery/apk.sha256
+          "${tools}/apksigner" verify --print-certs "$apk" > coach-preview-delivery/signing.txt
+          "${tools}/aapt" dump badging "$apk" > coach-preview-delivery/package.txt
+          git rev-parse HEAD > coach-preview-delivery/source.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlyNova-sealed-live-coach-preview
+          path: coach-preview-delivery/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
       - name: Compile optional LiteRT Coach without provisioning any model
         working-directory: app
         env:

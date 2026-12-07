@@ -348,3 +348,11 @@ guidance, invalidates pending replies and interrupts current speech; the diamond
 still switches to engine statistics. Board eligibility, capture validation and
 gameplay controls are unchanged. Android renderer and physical-device status must
 be verified separately from host compilation.
+
+### Text-only Live Coach preview
+The same floating panel now shows the piece and destination, the starting and
+ending squares in plain English, and the reason from verified analysis. The
+miniature board and its arrow controls are removed from the live pane; separate
+engine statistics and the session-local Coach switch remain unchanged. Warning
+cards still require position-bound, verified blunder evidence. No direct-board
+annotation work or changes to which boards are eligible are included.

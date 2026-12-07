@@ -22,7 +22,6 @@ import java.util.concurrent.Executors
 internal class LiveCoachPane(
     private val context: Context,
     private val request: (JSONObject) -> JSONObject?,
-    private val allowGuidance: Boolean = true,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val preferences = CoachGuidancePreferences(context)
@@ -36,8 +35,6 @@ internal class LiveCoachPane(
     private var inFlight: Query? = null
     private var pending: Query? = null
     private var version = 0L
-    private data class Guidance(val fen: String, val orientation: String, val best: String?, val warning: String?)
-    private var reported: Guidance? = null
     private var spokenPosition: String? = null
     private var manualQuestion = false
     private var closed = false
@@ -66,7 +63,6 @@ internal class LiveCoachPane(
     private val detail = label(false)
     private val bestCard = MoveCard("Best move", 0xFF8DBAFF.toInt())
     private val warningCard = MoveCard("Move to avoid", 0xFFFFAE78.toInt())
-    private val diagram = BoardGuidanceView(context)
     private val settings = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
@@ -104,14 +100,6 @@ internal class LiveCoachPane(
         questions.addView(action("Coach settings") {
             settings.visibility = if (settings.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         })
-        settings.addView(toggle("Best-move arrow", preferences.bestArrow) {
-            preferences.bestArrow = it
-            renderGuidance(reported)
-        })
-        settings.addView(toggle("Blunder-warning arrow", preferences.warningArrow) {
-            preferences.warningArrow = it
-            renderGuidance(reported)
-        })
         settings.addView(toggle("Automatic commentary", preferences.commentary) {
             preferences.commentary = it
             updateCommentaryVisibility()
@@ -132,8 +120,6 @@ internal class LiveCoachPane(
         tools.addView(settings)
         body.addView(toolsToggle)
         body.addView(tools)
-        diagram.visibility = View.GONE
-        if (allowGuidance) body.addView(diagram, LinearLayout.LayoutParams(-1, -2))
         updateQuestionVisibility(false)
     }
 
@@ -166,7 +152,10 @@ internal class LiveCoachPane(
             visibility = View.GONE
         }
         private val moveLine = label(true).apply { textSize = 17f }
-        private val squares = label(true).apply { setTextColor(accent) }
+        private val squares = label(false).apply {
+            textSize = 14f
+            setTextColor(accent)
+        }
         private val explanation = label(false)
         init {
             view.addView(label(true).apply {
@@ -180,9 +169,8 @@ internal class LiveCoachPane(
         }
 
         fun show(move: LiveCoachCardMove?, reason: String?) {
-            moveLine.text = move?.let { "${it.icon}  ${it.piece}" }.orEmpty()
-            squares.text = move?.let { "${it.from} → ${it.to}" }.orEmpty()
-            squares.contentDescription = move?.let { "From ${it.from} to ${it.to}" }
+            moveLine.text = move?.let { "${it.icon}  ${it.piece} to ${it.to}" }.orEmpty()
+            squares.text = move?.let { "From ${it.from} to ${it.to}" }.orEmpty()
             explanation.text = reason.orEmpty()
             explanation.visibility = if (reason == null) View.GONE else View.VISIBLE
             view.visibility = if (move == null) View.GONE else View.VISIBLE
@@ -235,8 +223,7 @@ internal class LiveCoachPane(
         manualQuestion = true
         this.topic = topic
         grading = false
-        clearDiagram()
-        reported = null
+        clearAdvice()
         candidate = null
         candidates = JSONArray()
         answer()
@@ -250,8 +237,7 @@ internal class LiveCoachPane(
         version++
         manualQuestion = true
         grading = false
-        clearDiagram()
-        reported = null
+        clearAdvice()
         candidate = candidates.optJSONObject((current + 1) % candidates.length())?.optString("uci")
         answer()
     }
@@ -271,8 +257,7 @@ internal class LiveCoachPane(
     fun update(state: JSONObject) {
         if (closed || !showing) return
         if (authority(snapshot) != authority(state)) {
-            reported = null
-            clearDiagram()
+            clearAdvice()
         }
         snapshot = state
         val key = requestKey(state)
@@ -283,8 +268,7 @@ internal class LiveCoachPane(
             pending = null
             manualQuestion = false
             topic = "overview"
-            reported = null
-            clearDiagram()
+            clearAdvice()
             spokenPosition = null
             spoken = null
             voice?.setContext(key)
@@ -361,12 +345,11 @@ internal class LiveCoachPane(
 
     private fun render(query: Query, response: JSONObject?) {
         if (response == null) {
-            clearDiagram()
+            clearAdvice()
             move.text = "Waiting for the confirmed board"
             status.text = ""
             detail.text = ""
             optional.visibility = View.GONE
-            reported = null
             spoken = null
             voice?.interrupt()
             grading = false
@@ -411,11 +394,6 @@ internal class LiveCoachPane(
         ).distinct().joinToString("\n")
         status.text = explanation
         updateCommentaryVisibility()
-        reported = if (fen != null && orientation != null) Guidance(
-            fen, orientation,
-            guidance?.value("best")?.takeIf { bestMove != null },
-            guidance?.value("warning")?.takeIf { warningMove != null },
-        ) else null
         spoken = listOfNotNull(bestMove?.let { "Stockfish recommends ${it.piece} from ${it.from} to ${it.to}." }, warningMove?.let { "Avoid moving ${it.piece} from ${it.from} to ${it.to}." }, explanation).joinToString(" ")
         val line = pick?.optJSONArray("line")
         val continuation = line?.let { (0 until it.length()).joinToString(", then ") { i -> it.optString(i) } }.orEmpty()
@@ -427,7 +405,7 @@ internal class LiveCoachPane(
             if (topic == "why" && continuation.isNotBlank()) append("Analysed line: $continuation\n")
             if (bestMove != null || warningMove != null) append("Stockfish advice · not a played move")
         }
-        renderGuidance(reported)
+        detail.visibility = if (detail.text.isNotBlank()) View.VISIBLE else View.GONE
         candidates = response.optJSONArray("legal") ?: JSONArray()
         optional.visibility = if (preferences.conversation && topic == "candidate" && candidates.length() > 0) View.VISIBLE else View.GONE
         alternate.text = if (candidate == null) "Check first legal move" else "Check next legal move"
@@ -439,18 +417,6 @@ internal class LiveCoachPane(
 
     private fun JSONObject.value(name: String): String? = optString(name)
         .takeUnless { it.isBlank() || it == "null" }
-
-    private fun renderGuidance(data: Guidance?) {
-        val best = data?.best.takeIf { preferences.bestArrow }
-        val warning = data?.warning.takeIf { preferences.warningArrow }
-        if (!allowGuidance || data == null || (best == null && warning == null)) {
-            diagram.clear()
-            diagram.visibility = View.GONE
-        } else {
-            diagram.visibility = if (diagram.render(data.fen, data.orientation, best, warning)) View.VISIBLE else View.GONE
-        }
-        detail.visibility = if (detail.text.isNotBlank()) View.VISIBLE else View.GONE
-    }
 
     private fun speak(key: String) {
         val text = spoken ?: return
@@ -470,8 +436,7 @@ internal class LiveCoachPane(
         if (!enabled) {
             version++
             pending = null
-            reported = null
-            clearDiagram()
+            clearAdvice()
             completedRequest = null
             currentPosition = null
             spoken = null
@@ -497,8 +462,7 @@ internal class LiveCoachPane(
         completedRequest = null
         spoken = null
         spokenPosition = null
-        reported = null
-        clearDiagram()
+        clearAdvice()
         move.text = "Waiting for a verified position"
         status.text = ""
         status.visibility = View.GONE
@@ -513,14 +477,12 @@ internal class LiveCoachPane(
         if (grading || inFlight?.args?.optBoolean("start_grade") == true) cancelGrade()
     }
 
-    private fun clearDiagram() {
+    private fun clearAdvice() {
         clearCards()
         move.visibility = View.VISIBLE
         move.text = "Updating confirmed analysis…"
         status.text = ""
         detail.text = ""
-        diagram.clear()
-        diagram.visibility = View.GONE
     }
 
     private fun cancelGrade() {
@@ -535,8 +497,7 @@ internal class LiveCoachPane(
         closed = true
         version++
         pending = null
-        reported = null
-        clearDiagram()
+        clearAdvice()
         worker.shutdown()
         voice?.close()
         voice = null

@@ -20,6 +20,8 @@ val selectedTargets = providers.gradleProperty("target-platform")
         checkNotNull(nativePlatforms[platform]) { "Unsupported Android target: $platform" }
     }
 val humanGmPreview = providers.gradleProperty("plynovaHumanGmPreview").orNull == "true"
+val textCoachPreview = providers.gradleProperty("plynovaTextCoachPreview").orNull == "true"
+check(!textCoachPreview || humanGmPreview) { "Text Coach delivery requires the separate Human GM preview." }
 val gemmaSha = providers.gradleProperty("plynovaGemmaSha256").orNull.orEmpty()
 val localCoach = providers.gradleProperty("plynovaLocalCoach").orNull == "true"
 if (localCoach) {
@@ -72,7 +74,11 @@ android {
         buildConfigField("boolean", "HUMAN_GM_PREVIEW", humanGmPreview.toString())
         buildConfigField("boolean", "HUMAN_GM_LOCAL_COACH", localCoach.toString())
         buildConfigField("String", "HUMAN_GM_GEMMA_SHA", "\"${if (localCoach) gemmaSha.lowercase() else ""}\"")
-        applicationId = "io.github.abdullahn521.chesspilotplus" + if (humanGmPreview) ".humangmpreview" else ""
+        applicationId = "io.github.abdullahn521.chesspilotplus" + when {
+            textCoachPreview -> ".coachpreview"
+            humanGmPreview -> ".humangmpreview"
+            else -> ""
+        }
         minSdk = flutter.minSdkVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = flutter.targetSdkVersion

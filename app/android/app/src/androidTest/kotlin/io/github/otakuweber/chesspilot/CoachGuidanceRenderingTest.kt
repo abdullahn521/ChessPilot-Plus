@@ -119,17 +119,16 @@ class CoachGuidanceRenderingTest {
                 })
                 pane.update(state("w", 1L))
             }
-            await("Coach should automatically show both verified cards") { labels().contains("g2 → g4") }
+            await("Coach should automatically show both verified cards") { labels().contains("From g2 to g4") }
             instrument.runOnMainSync {
                 val texts = labels()
-                assertTrue(texts.any { it.contains("Knight") })
-                assertTrue(texts.contains("b1 → c3"))
+                assertTrue(texts.any { it.contains("Knight to c3") })
+                assertTrue(texts.contains("From b1 to c3"))
                 assertTrue(texts.contains("Allows queen to h4, checkmate."))
                 assertTrue(texts.any { it.startsWith("Coach tools") })
                 assertFalse(texts.contains("Check another move"))
-                assertTrue(visible(pane.view).filterIsInstance<BoardGuidanceView>().any {
-                    it.contentDescription.toString().contains("Warning arrow: g2g4")
-                })
+                assertFalse("The live pane must not embed a miniature board",
+                    visible(pane.view).any { it is BoardGuidanceView })
                 val density = context.resources.displayMetrics.density
                 val width = (290 * density).toInt()
                 val height = (580 * density).toInt()
@@ -146,7 +145,7 @@ class CoachGuidanceRenderingTest {
                     bitmap.recycle()
                 }
                 pane.update(state("b", 2L))
-                assertFalse(labels().contains("b1 → c3"))
+                assertFalse(labels().contains("From b1 to c3"))
                 assertTrue(visible(pane.view).filterIsInstance<BoardGuidanceView>().isEmpty())
             }
             // The simulated worker still returns white-oriented guidance; neither card nor arrow may reappear.
@@ -154,7 +153,7 @@ class CoachGuidanceRenderingTest {
                 labels().contains("Stockfish is still comparing moves.")
             }
             instrument.runOnMainSync {
-                assertFalse(labels().contains("g2 → g4"))
+                assertFalse(labels().contains("From g2 to g4"))
                 assertTrue(visible(pane.view).filterIsInstance<BoardGuidanceView>().isEmpty())
             }
         } finally {
