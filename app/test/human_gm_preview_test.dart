@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:chesspilot/android_platform.dart';
 import 'package:chesspilot/main.dart';
+import 'package:chesspilot/native_client.dart';
 import 'package:chesspilot/pilot_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,17 +17,18 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final state = {
-      'engine_ready': true,
-      'busy': false,
-      'search': <String, dynamic>{},
-    };
+    final native = NativeClient.discover();
+    final opened = native.request({'command': 'open'});
+    final session = opened['session'];
+    final state = Map<String, dynamic>.from(opened['state'] as Map)
+      ..['engine_ready'] = true;
+    addTearDown(() => native.request({'command': 'close', 'session': session}));
     final requests = <Map<String, dynamic>>[];
     var active = false;
     messenger.setMockMethodCallHandler(AndroidPlatform.channel, (call) async {
       if (call.method == 'connect') {
         return jsonEncode({
-          'session': 5,
+          'session': session,
           'state': state,
           'resources': {'human_gm_preview': true},
           'platform': <String, dynamic>{},
@@ -51,7 +53,7 @@ void main() {
           'review': true,
         });
       }
-      return jsonEncode({'session': 5, 'state': state});
+      return jsonEncode({'session': session, 'state': state});
     });
     addTearDown(
       () => messenger.setMockMethodCallHandler(AndroidPlatform.channel, null),
