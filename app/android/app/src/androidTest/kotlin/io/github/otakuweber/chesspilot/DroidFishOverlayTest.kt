@@ -54,8 +54,7 @@ class DroidFishOverlayTest {
                 } else root?.packageName == "org.petero.droidfish"
             }
             finishDroidFishTour(automation)
-            tap(automation,"org.petero.droidfish:id/modeButton")
-            tap(automation,"Play White")
+            choosePlayWhite(automation)
 
             // Establish standard screen sharing only after the target board and mode are ready.
             context.startActivity(Intent(context, RecognitionFixtureActivity::class.java)
@@ -192,6 +191,28 @@ class DroidFishOverlayTest {
             target != null
         }
         tapBounds(automation, checkNotNull(target))
+    }
+
+    private fun choosePlayWhite(automation: UiAutomation) {
+        val targetPackage = "org.petero.droidfish"
+        val modeButton = "$targetPackage:id/modeButton"
+        repeat(3) { attempt ->
+            val before = automation.rootInActiveWindow
+            check(before?.packageName?.toString() == targetPackage) { "DroidFish mode chooser lost focus" }
+            find(before, "Play White")?.let { tapBounds(automation, it); return }
+            val opener = checkNotNull(find(before, modeButton)) { "Missing signed fixture mode button" }
+            tapBounds(automation, opener)
+            val deadline = SystemClock.uptimeMillis() + 2_500
+            while (SystemClock.uptimeMillis() < deadline) {
+                val root = automation.rootInActiveWindow
+                if (root?.packageName?.toString() == targetPackage) {
+                    find(root, "Play White")?.let { tapBounds(automation, it); return }
+                }
+                SystemClock.sleep(75)
+            }
+            android.util.Log.w("NovaPlyTiming", "Play White menu not observed after fixture tap ${attempt + 1}")
+        }
+        error("Missing Play White after three fixture menu-opening attempts")
     }
 
     private fun tapBounds(automation: UiAutomation, r: Rect) {
